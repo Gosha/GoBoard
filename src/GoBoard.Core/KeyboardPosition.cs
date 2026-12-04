@@ -30,6 +30,12 @@ internal sealed record DesktopKeyboardPosition(int X, int Y)
         Y is >= -1000000 and <= 1000000 ? this : null;
 }
 
+internal sealed record DesktopShortcutPosition(int X, int Y, int PanelX, int PanelY)
+{
+    public DesktopShortcutPosition Normalize() => new DesktopKeyboardPosition(X, Y).Normalize() != null &&
+        new DesktopKeyboardPosition(PanelX, PanelY).Normalize() != null ? this : null;
+}
+
 // Save only a settled placement or a newly enabled preference, never every
 // animation frame. A reset/disable from another process wins over a stale move.
 internal sealed class PositionMemory<T>(SettingsStore store, Func<BoardSettings, T> read,

@@ -137,11 +137,21 @@ internal static class DesktopInactivityCheck
             var remembered = keyboard.Location;
             Require(new SettingsStore(path).Current.DesktopPosition == new DesktopKeyboardPosition(remembered.X, remembered.Y),
                 "Settled desktop placement was not saved.");
+            Require(store.Update(s => s with { ProgrammableKeys = s.ProgrammableKeys with { Enabled = true } }), "Show shortcut launcher.");
+            keyboard.RefreshSettings(); Pump(80);
+            var launcher = keyboard.Shortcuts.Launcher;
+            launcher.Location = new(launcher.Left + 40, launcher.Top + 60);
+            Pump(80);
+            var rememberedLauncher = launcher.Location;
+            Require(new SettingsStore(path).Current.DesktopShortcutPosition is { } shortcutSaved &&
+                shortcutSaved.X == rememberedLauncher.X && shortcutSaved.Y == rememberedLauncher.Y,
+                "Settled shortcut placement was not saved.");
             keyboard.Close();
             using (var restored = new DesktopKeyboardForm(store: new SettingsStore(path)))
             {
                 restored.Show(); Pump(80);
                 Require(restored.Location == remembered && !restored.AtDefaultPosition, "Startup did not restore desktop placement.");
+                Require(restored.Shortcuts.Launcher.Location == rememberedLauncher, "Startup did not restore shortcut placement.");
                 restored.Close();
             }
             Require(store.Update(s => SettingsControls.Apply(SettingsAction.ToggleRememberPosition, s)), "Disable position memory.");
@@ -158,7 +168,7 @@ internal static class DesktopInactivityCheck
                 Require(Screen.FromControl(fitted).WorkingArea.Contains(fitted.Bounds), "Restored keyboard remained off-screen.");
                 fitted.Close();
             }
-            Console.WriteLine("Desktop inactivity check passed: Hide, Minimize and Transparent; hover reveal, click-through, focus preservation, default-position exemption, resize/numpad, reset, saved startup placement, disabled memory and off-screen recovery. No keys injected or user settings changed.");
+            Console.WriteLine("Desktop inactivity check passed: Hide, Minimize and Transparent; hover reveal, click-through, focus preservation, default-position exemption, resize/numpad, reset, saved startup keyboard/shortcut placement, disabled memory and off-screen recovery. No keys injected or user settings changed.");
             return 0;
         }
         finally

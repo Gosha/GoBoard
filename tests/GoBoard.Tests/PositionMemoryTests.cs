@@ -121,5 +121,34 @@ public sealed class PositionMemoryTests : IDisposable
         Assert.True(pose.AtDefaultPosition);
     }
 
+    [Fact]
+    public void ShortcutPalettePlacementIsRememberedAndClearedWithKeyboardPlacement()
+    {
+        var vr = new SettingsStore(path);
+        Assert.True(vr.Update(s => SettingsControls.Apply(SettingsAction.ToggleRememberPosition, s)));
+        var desktop = new SettingsStore(path);
+        var vrMemory = new PositionMemory<VrKeyboardPosition>(vr, s => s.VrShortcutPosition,
+            (s, position) => s with { VrShortcutPosition = position });
+        var desktopMemory = new PositionMemory<DesktopShortcutPosition>(desktop, s => s.DesktopShortcutPosition,
+            (s, position) => s with { DesktopShortcutPosition = position });
+        Assert.True(vrMemory.Update(Moved, true, vr.Current));
+        Assert.Null(new SettingsStore(path).Current.VrShortcutPosition);
+        Assert.True(vrMemory.Update(Moved, false, vr.Current));
+        Assert.True(desktopMemory.Update(new(-700, 400, -260, 12), false, desktop.Current));
+        var saved = new SettingsStore(path).Current;
+        Assert.Equal(Moved, saved.VrShortcutPosition);
+        Assert.Equal(new(-700, 400, -260, 12), saved.DesktopShortcutPosition);
+        Assert.Null(saved.VrPosition); // Independent of the keyboard's own placement.
+
+        var reset = SettingsControls.Apply(SettingsAction.ResetPosition, saved);
+        Assert.Null(reset.VrShortcutPosition);
+        Assert.Null(reset.DesktopShortcutPosition);
+        var disabled = SettingsControls.Apply(SettingsAction.ToggleRememberPosition, saved);
+        Assert.Null(disabled.VrShortcutPosition);
+        Assert.Null(disabled.DesktopShortcutPosition);
+        Assert.Null((saved with { DesktopShortcutPosition = new(0, 0, int.MaxValue, 0) }).Normalize().DesktopShortcutPosition);
+        Assert.Null((saved with { VrShortcutPosition = Moved with { Y = float.NaN } }).Normalize().VrShortcutPosition);
+    }
+
     public void Dispose() => File.Delete(path);
 }

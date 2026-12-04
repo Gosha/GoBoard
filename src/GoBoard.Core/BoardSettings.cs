@@ -27,6 +27,10 @@ internal sealed record BoardSettings
     public bool StickDistanceEnabled { get; init; }
     public VrKeyboardPosition VrPosition { get; init; }
     public DesktopKeyboardPosition DesktopPosition { get; init; }
+    // Shortcut palette placement, saved only after it is moved. VR is relative to
+    // the keyboard at 100% size; desktop stores the launcher and palette offset.
+    public VrKeyboardPosition VrShortcutPosition { get; init; }
+    public DesktopShortcutPosition DesktopShortcutPosition { get; init; }
     public float Scale => SizePercent / 100f;
 
     public BoardSettings Normalize() => this with
@@ -40,7 +44,9 @@ internal sealed record BoardSettings
         Inactivity = (Inactivity ?? new()).Normalize(),
         ProgrammableKeys = (ProgrammableKeys ?? new()).Normalize(),
         VrPosition = VrPosition?.Normalize(),
-        DesktopPosition = DesktopPosition?.Normalize()
+        DesktopPosition = DesktopPosition?.Normalize(),
+        VrShortcutPosition = VrShortcutPosition?.Normalize(),
+        DesktopShortcutPosition = DesktopShortcutPosition?.Normalize()
     };
 
     public static BoardSettings Defaults => new();
