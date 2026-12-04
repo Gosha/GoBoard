@@ -14,6 +14,7 @@ internal sealed class DesktopKeyboardForm : Form
     private readonly KeyboardState keyboard;
     private readonly SettingsStore settings;
     private readonly PositionMemory<DesktopKeyboardPosition> positionMemory;
+    private readonly PositionMemory<DesktopShortcutPosition> shortcutMemory;
     private readonly System.Windows.Forms.Timer timer = new() { Interval = 16 };
     private readonly bool previewOnly;
     private readonly bool fixedPreview;
@@ -68,6 +69,7 @@ internal sealed class DesktopKeyboardForm : Form
         fixedPreview = previewOnly && store == null;
         settings = store ?? new SettingsStore();
         positionMemory = new(settings, s => s.DesktopPosition, (s, position) => s with { DesktopPosition = position });
+        shortcutMemory = new(settings, s => s.DesktopShortcutPosition, (s, position) => s with { DesktopShortcutPosition = position });
         keyboard = new KeyboardState(output);
         Text = "GoBoard Desktop";
         FormBorderStyle = FormBorderStyle.None;
@@ -209,8 +211,9 @@ internal sealed class DesktopKeyboardForm : Form
         }
         catch (Exception ex) { Failed(ex); }
         RenderFrame();
-        SavePosition(dragging);
+        // Apply shortcut settings first so a restored palette is not saved as unplaced.
         shortcuts.Update(applied, Visible && !closing);
+        SavePosition(dragging);
         controls.Update(applied, Visible && !closing);
         inactivity?.Update(applied, Now,
             Visible && Bounds.Contains(Cursor.Position) || controls.Engaged || shortcuts.Engaged,
@@ -220,7 +223,8 @@ internal sealed class DesktopKeyboardForm : Form
     private void SavePosition(bool moving = false)
     {
         if (previewOnly) return;
-        if (!positionMemory.Update(AtDefaultPosition ? null : new(Left, Top), moving, applied))
+        if (!positionMemory.Update(AtDefaultPosition ? null : new(Left, Top), moving, applied) |
+            !shortcutMemory.Update(shortcuts.SavedPosition, shortcuts.Moving, applied))
         {
             error = settings.Error;
             errorUntil = Now + 4;

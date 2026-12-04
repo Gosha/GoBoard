@@ -27,6 +27,8 @@ internal sealed class ShortcutOverlays : IDisposable
     private bool visible, panelVisible, placed, wasGrabbed;
     private int drawnToggle = -1;
     private readonly ScaledRelativePose panelPlacement = new();
+    // Null until the palette is moved or restored, so the default keeps following the grid size.
+    public VrKeyboardPosition SavedPosition { get; private set; }
     private float scale = 1;
     private readonly Dictionary<ulong, (uint Device, ETrackingUniverseOrigin Origin, Matrix4x4 Pose)> transforms = new();
     private readonly Dictionary<ulong, float> widths = new();
@@ -73,13 +75,19 @@ internal sealed class ShortcutOverlays : IDisposable
     public void ApplySettings(BoardSettings next)
     {
         if (settings == next) return;
-        var reset = settings == null || settings.PositionResetId != next.PositionResetId;
+        var first = settings == null;
+        var reset = first || settings.PositionResetId != next.PositionResetId;
         if (settings == null || settings.ProgrammableKeys != next.ProgrammableKeys || settings.SizePercent != next.SizePercent || settings.NumpadEnabled != next.NumpadEnabled || reset)
         { grab.Update(false, default); toggle.Reset(Now, collapse: !next.ProgrammableKeys.Enabled); }
         settings = next; scale = next.Scale;
         grab.ApplySettings(next);
         keyboard.ApplySettings(next, resized: true);
-        if (reset) placed = false;
+        if (reset) { placed = false; SavedPosition = null; }
+        if (first && next.RememberPosition && next.VrShortcutPosition is { } saved)
+        {
+            panelPlacement.SetLocal(saved.ToMatrix(), 1);
+            SavedPosition = saved; placed = true;
+        }
         drawnToggle = -1;
     }
     public void Update(bool show, float currentScale, uint? mainGrab, bool resizing)
@@ -131,6 +139,7 @@ internal sealed class ShortcutOverlays : IDisposable
         {
             panelOffset = moved.Value * inverse;
             panelPlacement.SetLocal(panelOffset, scale);
+            SavedPosition = VrKeyboardPosition.FromMatrix(panelPlacement.AtScale(1));
         }
         keyboard.BeginFrame(expanded && poseValid, GrabOwner ?? mainGrab, resizing);
         var e = new VREvent_t();

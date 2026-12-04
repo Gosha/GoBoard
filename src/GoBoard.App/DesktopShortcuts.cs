@@ -83,6 +83,9 @@ internal sealed class DesktopShortcuts : IDisposable
     internal KeyboardState State => keyboard;
     internal bool Expanded => toggle.Expanded;
     private bool dragging;
+    // Null until the user moves either window, so the default keeps following the keyboard.
+    public DesktopShortcutPosition SavedPosition { get; private set; }
+    public bool Moving => dragging;
     public bool Manipulating => dragging || launcher.Capture || panel.Capture || keyboard.HasHeldKeys;
     public bool Engaged => visible && (launcher.Visible && launcher.Bounds.Contains(Cursor.Position) ||
         panel.Visible && panel.Bounds.Contains(Cursor.Position) || Manipulating);
@@ -100,8 +103,8 @@ internal sealed class DesktopShortcuts : IDisposable
         launcher.MouseDown += (_, e) => { if (e.Button == MouseButtons.Left) { launcher.Capture = true; Button(e.Location, down: true); } };
         launcher.MouseUp += (_, e) => { if (e.Button == MouseButtons.Left) { Button(e.Location, up: true); ReleaseCapture(launcher); } };
         launcher.MouseCaptureChanged += (_, _) => { if (!releasingCapture && !launcher.Capture) toggle.Reset(Now); };
-        launcher.Move += (_, _) => { if (positioned && !placing) PlacePanel(); };
-        panel.Move += (_, _) => { if (positioned && !placing) panelOffset = new(panel.Left - launcher.Left, panel.Top - launcher.Top); };
+        launcher.Move += (_, _) => { if (positioned && !placing) { PlacePanel(); Remember(); } };
+        panel.Move += (_, _) => { if (positioned && !placing) { panelOffset = new(panel.Left - launcher.Left, panel.Top - launcher.Top); Remember(); } };
         panel.ResizeBegin += (_, _) => { dragging = true; Cancel(); };
         panel.ResizeEnd += (_, _) => dragging = false;
         launcher.ResizeBegin += (_, _) => dragging = true;
@@ -117,6 +120,7 @@ internal sealed class DesktopShortcuts : IDisposable
         };
         panel.MouseCaptureChanged += (_, _) => { if (!releasingCapture && !panel.Capture) Cancel(); };
     }
+    private void Remember() => SavedPosition = new(launcher.Left, launcher.Top, panelOffset.X, panelOffset.Y);
     private void ReleaseCapture(Form form) { releasingCapture = true; try { form.Capture = false; } finally { releasingCapture = false; } }
     private (float X, float Y) ToPanel(Point p) => (p.X * keyboard.Width / (float)panel.Width,
         keyboard.Height - (p.Y - panel.DragHeight) * keyboard.Height / (float)(panel.Height - panel.DragHeight));
@@ -155,7 +159,10 @@ internal sealed class DesktopShortcuts : IDisposable
         if (applied != settings || appliedDpi != owner.DeviceDpi)
         {
             Cancel(); toggle.Reset(Now, collapse: !settings.ProgrammableKeys.Enabled);
-            var reset = applied == null || applied.PositionResetId != settings.PositionResetId || applied.NumpadEnabled != settings.NumpadEnabled;
+            var first = applied == null;
+            var resetId = first || applied.PositionResetId != settings.PositionResetId;
+            // A numpad change moves the keyboard edge; only the default placement follows it.
+            var reset = resetId || SavedPosition == null && applied.NumpadEnabled != settings.NumpadEnabled;
             applied = settings; appliedDpi = owner.DeviceDpi; audio.Apply(settings); keyboard.SetShortcuts(settings.ProgrammableKeys, Now);
             var scale = settings.Scale * owner.DeviceDpi / 96f;
             var area = Screen.FromControl(owner).WorkingArea;
@@ -164,7 +171,18 @@ internal sealed class DesktopShortcuts : IDisposable
             launcher.ClientSize = new((int)(44 * scale), (int)(44 * scale) + launcher.DragHeight);
             panel.DragHeight = Math.Max(16, (int)(20 * scale));
             panel.ClientSize = new((int)(keyboard.Width * scale), (int)(keyboard.Height * scale) + panel.DragHeight);
-            if (reset)
+            if (resetId) SavedPosition = null;
+            if (first && settings.RememberPosition && settings.DesktopShortcutPosition is { } saved)
+            {
+                // Fit the nearest monitor if displays changed since saving.
+                var savedArea = Screen.FromPoint(new(saved.X, saved.Y)).WorkingArea;
+                placing = true;
+                launcher.Location = new(Math.Clamp(saved.X, savedArea.Left, Math.Max(savedArea.Left, savedArea.Right - launcher.Width)),
+                    Math.Clamp(saved.Y, savedArea.Top, Math.Max(savedArea.Top, savedArea.Bottom - launcher.Height)));
+                placing = false; panelOffset = new(saved.PanelX, saved.PanelY); positioned = true;
+                SavedPosition = saved;
+            }
+            else if (reset)
             {
                 placing = true;
                 launcher.Location = new(Math.Max(area.Left, owner.Left - launcher.Width - 12), owner.Top + 42);

@@ -179,6 +179,8 @@ public static int Run(string[] args)
         if (settings.Current.RememberPosition) follower.RestorePosition(settings.Current.VrPosition);
         var positionMemory = new PositionMemory<VrKeyboardPosition>(settings, s => s.VrPosition,
             (s, position) => s with { VrPosition = position });
+        var shortcutMemory = new PositionMemory<VrKeyboardPosition>(settings, s => s.VrShortcutPosition,
+            (s, position) => s with { VrShortcutPosition = position });
         var nativeKeyboard = new NativeKeyboardVisibility(overlay);
         using var output = new WindowsKeyboard();
         using var keyboard = new KeyboardOverlay(system, overlay, handle, graphics, sharedOutput: output);
@@ -275,7 +277,8 @@ public static int Run(string[] args)
                 keyboard.Engaged || controls.Engaged || shortcuts.Engaged || resize.Hovered,
                 grab.Hovered || keyboard.RevealHovered, grab.ActiveGrab != null || resize.Active || shortcuts.GrabOwner.HasValue,
                 atDefaultPosition: follower.AtDefaultPosition);
-            if (!positionMemory.Update(follower.SavedPosition, grab.ActiveGrab != null, appliedSettings))
+            if (!positionMemory.Update(follower.SavedPosition, grab.ActiveGrab != null, appliedSettings) ||
+                !shortcutMemory.Update(shortcuts.SavedPosition, shortcuts.GrabOwner.HasValue, appliedSettings))
             {
                 keyboard.ReportError(settings.Error);
                 Console.Error.WriteLine(settings.Error);
@@ -296,7 +299,8 @@ public static int Run(string[] args)
         }
         // Release shared native input before a shutdown save can wait on storage.
         keyboard.CancelPending();
-        if (!positionMemory.Update(follower.SavedPosition, false, appliedSettings))
+        if (!positionMemory.Update(follower.SavedPosition, false, appliedSettings) |
+            !shortcutMemory.Update(shortcuts.SavedPosition, false, appliedSettings))
             Console.Error.WriteLine(settings.Error);
         return 0;
     }
