@@ -107,6 +107,7 @@ internal sealed class DashboardFollower(CVRSystem system, CVROverlay overlay, ul
 
         var now = Stopwatch.GetElapsedTime(0).TotalSeconds;
         var head = HeadPose();
+        IdentifyHeadset();
         var chosen = anchorChoice.Resolve(now, parent, head);
         LogAnchor(anchor, parent, head, now);
         if (!chosen.HasValue)
@@ -170,16 +171,24 @@ internal sealed class DashboardFollower(CVRSystem system, CVROverlay overlay, ul
         return hmd.bPoseIsValid && OpenVrPose.TryRigid(hmd.mDeviceToAbsoluteTracking, out var head) ? head : null;
     }
 
+    // Decides once per run whether the bar is checked, and logs the identity so a
+    // Frame that MayMisplaceBar does not recognize can be diagnosed.
+    private void IdentifyHeadset()
+    {
+        if (loggedHeadset) return;
+        loggedHeadset = true;
+        var manufacturer = Property(ETrackedDeviceProperty.Prop_ManufacturerName_String);
+        var trackingSystem = Property(ETrackedDeviceProperty.Prop_TrackingSystemName_String);
+        anchorChoice.CheckBar = DashboardAnchor.MayMisplaceBar(manufacturer, trackingSystem);
+        Console.WriteLine($"Headset: {manufacturer} {Property(ETrackedDeviceProperty.Prop_ModelNumber_String)}, " +
+            $"tracking system {trackingSystem}, driver {Property(ETrackedDeviceProperty.Prop_DriverVersion_String)}; " +
+            (anchorChoice.CheckBar ? "treated as a Steam Frame (dashboard bar is checked)." : "dashboard bar is followed."));
+    }
+
     // Placement diagnostics for headsets/streaming setups where the dashboard
     // appears somewhere other than the PC-reported bar. Logs poses only.
     private void LogAnchor(ulong anchor, Matrix4x4 bar, Matrix4x4? head, double now)
     {
-        if (!loggedHeadset)
-        {
-            loggedHeadset = true;
-            Console.WriteLine($"Headset: {Property(ETrackedDeviceProperty.Prop_ManufacturerName_String)} {Property(ETrackedDeviceProperty.Prop_ModelNumber_String)}, " +
-                $"tracking system {Property(ETrackedDeviceProperty.Prop_TrackingSystemName_String)}, driver {Property(ETrackedDeviceProperty.Prop_DriverVersion_String)}.");
-        }
         var headText = head.HasValue ? $"headset {Format(head.Value.Translation)} facing {Format(DashboardAnchor.Forward(head.Value))}" : "headset pose invalid";
         var distance = head.HasValue ? $", {Vector3.Distance(bar.Translation, head.Value.Translation).ToString("F2", CultureInfo.InvariantCulture)} m away" : "";
         if (!loggedBar.HasValue)
@@ -209,7 +218,10 @@ internal sealed class DashboardFollower(CVRSystem system, CVROverlay overlay, ul
         loggedMode = anchorChoice.Mode;
         Console.WriteLine(anchorChoice.Mode == DashboardAnchorMode.Headset
             ? $"Dashboard bar is not near and in front of the headset; placing GoBoard in front of the headset until the dashboard closes ({headText})."
-            : "GoBoard follows the dashboard bar.");
+            : !anchorChoice.CheckBar && head.HasValue && !DashboardAnchor.IsPlausible(bar, head.Value)
+                // Records the poses if a Frame is not recognized by MayMisplaceBar.
+                ? $"GoBoard follows the dashboard bar, although it is not near and in front of the headset ({headText})."
+                : "GoBoard follows the dashboard bar.");
     }
 
     private string Property(ETrackedDeviceProperty property)
