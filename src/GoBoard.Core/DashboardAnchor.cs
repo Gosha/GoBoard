@@ -7,9 +7,11 @@ internal enum DashboardAnchorMode { Pending, Dashboard, Headset }
 // Chooses what the keyboard follows while the dashboard is open. On SteamVR PC
 // headsets the dashboard bar reports where the user sees the dashboard. While
 // streaming to a Steam Frame, the dashboard is drawn on the headset and the PC's
-// bar pose can be far from it (reported behind and below the user). If the bar is
-// not near and in front of the headset when the dashboard opens, place the
-// keyboard in front of the headset instead and keep it there until it closes.
+// bar pose can be far from it (reported behind and below the user). On a Frame,
+// if the bar is not near and in front of the headset when the dashboard opens,
+// place the keyboard in front of the headset instead and keep it there until it
+// closes. Other headsets always follow the bar: the check assumes an upright
+// user and misjudges a correct bar when lying down (issue #27).
 internal sealed class DashboardAnchor
 {
     public const double SettleSeconds = 0.5;
@@ -22,6 +24,15 @@ internal sealed class DashboardAnchor
     private double? openedAt;
     private Matrix4x4 headsetParent;
     public DashboardAnchorMode Mode { get; private set; }
+    // Whether to judge the bar against the headset; see MayMisplaceBar.
+    public bool CheckBar { get; set; } = true;
+
+    // The Steam Frame's identity strings have not been observed. Guess: made by
+    // Valve but not tracked by Lighthouse (which would be an Index or another PC
+    // headset, where the bar is correct). Logged at each run for confirmation.
+    public static bool MayMisplaceBar(string manufacturer, string trackingSystem) =>
+        string.Equals(manufacturer?.Trim(), "Valve", StringComparison.OrdinalIgnoreCase) &&
+        !string.Equals(trackingSystem?.Trim(), "lighthouse", StringComparison.OrdinalIgnoreCase);
 
     public void Close()
     {
@@ -36,7 +47,7 @@ internal sealed class DashboardAnchor
         if (Mode == DashboardAnchorMode.Pending)
         {
             // Without a headset pose the bar cannot be judged; keep the PC behavior.
-            if (!head.HasValue || IsPlausible(bar, head.Value)) Mode = DashboardAnchorMode.Dashboard;
+            if (!CheckBar || !head.HasValue || IsPlausible(bar, head.Value)) Mode = DashboardAnchorMode.Dashboard;
             else if (now - openedAt.Value >= SettleSeconds)
             {
                 headsetParent = HeadsetParent(head.Value);
