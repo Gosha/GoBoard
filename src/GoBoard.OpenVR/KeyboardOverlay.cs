@@ -14,6 +14,8 @@ internal sealed class KeyboardOverlay(CVRSystem system, CVROverlay overlay, ulon
     private readonly WindowsKeyboard output = sharedOutput ?? new();
     private InputTarget observedTarget;
     private readonly KeyAudio audio = new();
+    // Main keyboard only: shortcut buttons ignore logical modifiers.
+    private readonly ModifierClickHook clickHook = shortcutsOnly ? null : new();
     private KeyboardState keyboard;
     private readonly OverlayPointers pointers = new();
     private readonly TrackedDevicePose_t[] devices = new TrackedDevicePose_t[OpenVR.k_unMaxTrackedDeviceCount];
@@ -174,6 +176,15 @@ internal sealed class KeyboardOverlay(CVRSystem system, CVROverlay overlay, ulon
             catch { return; }
         }
         if (Now - lastErrorTime > 4) status = targetStatus;
+        SyncClickModifiers();
+    }
+
+    private void SyncClickModifiers()
+    {
+        if (clickHook == null) return;
+        if (clickHook.TakeConsumed() is { } revision) State.ConsumeClickModifiers(revision);
+        if (clickHook.TakeError() is { } error) { status = error; lastErrorTime = Now; Console.Error.WriteLine(error); }
+        clickHook.Publish(enabled && !faulted ? State.ClickModifiers : ClickModifiers.None);
     }
 
     public void Process(VREvent_t e)
@@ -231,6 +242,7 @@ internal sealed class KeyboardOverlay(CVRSystem system, CVROverlay overlay, ulon
 
     public void EndFrame()
     {
+        SyncClickModifiers();
         if (!enabled && !hoverReveal) return;
         if (!faulted)
         {
@@ -307,5 +319,5 @@ internal sealed class KeyboardOverlay(CVRSystem system, CVROverlay overlay, ulon
         ulong path = 0;
         return OpenVR.Input.GetInputSourceHandle(name, ref path) == EVRInputError.None ? path : 0;
     }
-    public void Dispose() { Cancel(); renderer.Dispose(); if (sharedOutput == null) output.Dispose(); audio.Dispose(); }
+    public void Dispose() { Cancel(); clickHook?.Dispose(); renderer.Dispose(); if (sharedOutput == null) output.Dispose(); audio.Dispose(); }
 }

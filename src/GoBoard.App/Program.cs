@@ -36,10 +36,13 @@ internal static class Program
         if (args is ["--desktop-launch-check"]) return DesktopInputCheck.RunLaunch();
         if (args is ["--desktop-inactivity-check"]) return DesktopInactivityCheck.Run();
         if (args is ["--settings-input-check"]) return SettingsInputCheck.Run();
+        if (args is ["--click-modifier-check"]) return ClickModifierCheck.Run();
+        if (args is ["--click-modifier-target"]) return ClickModifierCheck.RunTarget();
 #else
         if (args.Length > 0 && args[0] is ("--desktop" or "--render-desktop" or
             "--desktop-effects-benchmark" or "--desktop-input-check" or "--desktop-shell-check" or
-            "--desktop-launch-check" or "--desktop-inactivity-check" or "--settings-input-check"))
+            "--desktop-launch-check" or "--desktop-inactivity-check" or "--settings-input-check" or
+            "--click-modifier-check" or "--click-modifier-target"))
             throw new ArgumentException("Desktop keyboard debugging is available only in source builds. Installed GoBoard is a VR app.");
 #endif
         if (args is ["--settings"] || args is ["--settings", "--executable", _])

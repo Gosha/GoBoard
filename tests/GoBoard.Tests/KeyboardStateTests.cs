@@ -221,6 +221,67 @@ public sealed class KeyboardStateTests
     }
 
     [Fact]
+    public void ArmedModifiersApplyToOneMouseClick()
+    {
+        var sink = new Sink(); var state = new KeyboardState(sink);
+        bool Press(string id, double t)
+        {
+            var b = state.Keys.First(k => k.Id == id).Bounds;
+            var ok = state.Press(0, 7, b.X + b.Width / 2, OverlayGeometry.PanelHeight - b.Y - b.Height / 2, t, t);
+            state.Up(0, 7, t + .01);
+            return ok;
+        }
+        state.Enter(0, 7, 1);
+        Assert.False(state.ClickModifiers.Any);
+
+        Assert.True(Press("Ctrl", 1.1));
+        Assert.True(Press("Shift", 1.2));
+        var armed = state.ClickModifiers;
+        Assert.Equal(new ushort[] { 0x1d, 0x2a }, armed.Chord(includeOneShot: true));
+        Assert.Empty(armed.Chord(includeOneShot: false));
+        Assert.Same(armed, state.ClickModifiers);
+        Assert.Empty(sink.Events); // Arming alone injects nothing.
+
+        // A click consumes one-shots together; a stale revision cannot.
+        Assert.False(state.ConsumeClickModifiers(armed.Revision - 1));
+        Assert.True(state.ConsumeClickModifiers(armed.Revision));
+        Assert.False(state.ConsumeClickModifiers(armed.Revision));
+        Assert.Equal(ModifierMode.Idle, state.Mode(0x1d));
+        Assert.Equal(ModifierMode.Idle, state.Mode(0x2a));
+        Assert.False(state.ClickModifiers.Any);
+
+        // Locked modifiers survive clicks; Win never applies to clicks.
+        Press("Alt", 2); Press("Alt", 2.1); Press("Win", 2.2);
+        var locked = state.ClickModifiers;
+        Assert.Equal(new ushort[] { 0x38 }, locked.Chord(includeOneShot: false));
+        Assert.True(state.ConsumeClickModifiers(locked.Revision));
+        Assert.Equal(ModifierMode.Locked, state.Mode(0x38));
+        Assert.Equal(ModifierMode.OneShot, state.Mode(0xe05b));
+
+        // Typing a key also consumes one-shots, invalidating the click snapshot.
+        Press("Shift", 3);
+        var shift = state.ClickModifiers;
+        Assert.True(Press("a", 3.1));
+        Assert.NotEqual(shift.Revision, state.ClickModifiers.Revision);
+        Assert.False(state.ConsumeClickModifiers(shift.Revision));
+        Assert.Equal(new ushort[] { 0x38 }, state.ClickModifiers.Chord(includeOneShot: true));
+
+        state.Cancel(4);
+        Assert.False(state.ClickModifiers.Any);
+    }
+
+    [Fact]
+    public void AltGrClickAddsCtrlOnAltGrLayouts()
+    {
+        var state = new KeyboardState(new Sink());
+        state.SetLayout(WindowsLayoutProvider.FromKlid((nint)WindowsLayout.SwedishHandle, "0000041d"), 0);
+        state.Enter(0, 7, 1);
+        var b = state.Keys.First(k => k.Scan == 0xe038).Bounds;
+        Assert.True(state.Press(0, 7, b.X + b.Width / 2, OverlayGeometry.PanelHeight - b.Y - b.Height / 2, 1.1, 1.1));
+        Assert.Equal(new ushort[] { 0x1d, 0xe038 }, state.ClickModifiers.Chord(includeOneShot: true));
+    }
+
+    [Fact]
     public void DashboardRelativePose() => RelativePose.Verify();
 
     [Fact]

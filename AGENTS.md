@@ -44,6 +44,7 @@ When asked to build and run an MSI, run the installer unattended without first c
 Native checks are separate from the normal test loop. Select checks relevant to the change; see [development.md](docs/development.md) for invocation and coverage:
 
 - `--desktop-input-check`, `--input-check`, `--layout-check`, and `--ime-check` exercise native input using disposable foreground targets. Do not run them while working in a user document; preserve their focus guards and cleanup.
+- `--click-modifier-check` sends real mouse clicks to a disposable child-process window after confirming it is under the cursor; it restores the cursor and the previous foreground window.
 - `--settings-input-check` uses a disposable settings file. Do not substitute the user's settings file.
 - `--desktop-launch-check` checks Settings visibility and window style; run through `Start-Process -WindowStyle Hidden -Wait` to reproduce launcher startup behavior.
 - `--shell-check` and `--desktop-shell-check` activate Windows shell UI. Treat them as explicit integration checks.
