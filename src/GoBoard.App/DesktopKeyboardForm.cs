@@ -10,6 +10,7 @@ internal sealed class DesktopKeyboardForm : Form
 {
     private readonly WindowsKeyboard output = new();
     private readonly KeyAudio audio = new();
+    private readonly ModifierClickHook clickHook = new();
     private readonly AnimatedKeyboardRenderer renderer = new();
     private readonly KeyboardState keyboard;
     private readonly SettingsStore settings;
@@ -208,6 +209,7 @@ internal sealed class DesktopKeyboardForm : Form
             if (RefreshTarget() && Visible) keyboard.Tick(Now);
         }
         catch (Exception ex) { Failed(ex); }
+        SyncClickModifiers();
         RenderFrame();
         SavePosition(dragging);
         shortcuts.Update(applied, Visible && !closing);
@@ -263,7 +265,16 @@ internal sealed class DesktopKeyboardForm : Form
             }
         }
         catch (Exception ex) { Failed(ex); }
+        SyncClickModifiers();
         RenderFrame();
+    }
+
+    private void SyncClickModifiers()
+    {
+        if (previewOnly) return;
+        if (clickHook.TakeConsumed() is { } revision) keyboard.ConsumeClickModifiers(revision);
+        if (clickHook.TakeError() is { } message) { error = message; errorUntil = Now + 4; Console.Error.WriteLine(message); }
+        clickHook.Publish(Visible && !faulted && !closing ? keyboard.ClickModifiers : ClickModifiers.None);
     }
     protected override void OnMouseUp(MouseEventArgs e)
     {
@@ -380,6 +391,7 @@ internal sealed class DesktopKeyboardForm : Form
             controls?.Dispose();
             inactivity?.Dispose();
             renderer.Dispose();
+            clickHook.Dispose();
             output.Dispose();
             audio.Dispose();
         }

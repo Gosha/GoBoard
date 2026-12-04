@@ -135,6 +135,28 @@ internal sealed class KeyboardState(IKeySink sink, bool shortcutsOnly = false, b
         Revision++; ContentRevision++;
     }
     public ModifierMode Mode(ushort scan) => modifiers.GetValueOrDefault(scan);
+    // Changes whenever a logical modifier mode changes; click consumption is
+    // accepted only for the revision that the mouse hook actually applied.
+    public int ModifierRevision { get; private set; }
+    private ClickModifiers clickModifiers = ClickModifiers.None;
+    public ClickModifiers ClickModifiers
+    {
+        get
+        {
+            if (clickModifiers.Revision == ModifierRevision) return clickModifiers;
+            ushort[] With(ModifierMode mode) => ClickModifiers.Order.Where(scan => Mode(scan) == mode).ToArray();
+            return clickModifiers = new(ModifierRevision, With(ModifierMode.OneShot), With(ModifierMode.Locked), Layout.HasAltGr);
+        }
+    }
+    public bool ConsumeClickModifiers(int revision)
+    {
+        if (revision != ModifierRevision) return false;
+        foreach (var scan in ClickModifiers.Order)
+            if (Mode(scan) == ModifierMode.OneShot) modifiers[scan] = ModifierMode.Idle;
+        ModifierRevision++;
+        Revision++; ContentRevision++;
+        return true;
+    }
     public bool HasHeldKeys => held.Count > 0;
     public bool Pressed(KeyboardKey key) => held.ContainsKey(key.Scan);
     public bool Hovered(KeyboardKey key) => pointers.Values.Any(p => p.Hover == key);
@@ -212,6 +234,7 @@ internal sealed class KeyboardState(IKeySink sink, bool shortcutsOnly = false, b
         Hover(p, key);
         if (key.IsModifier)
         {
+            ModifierRevision++;
             if (key.Id == "Win")
             {
                 if (Mode(key.Scan) == ModifierMode.Idle) modifiers[key.Scan] = ModifierMode.OneShot;
@@ -248,6 +271,7 @@ internal sealed class KeyboardState(IKeySink sink, bool shortcutsOnly = false, b
             // Consume together on the next ordinary key, not on another modifier.
             foreach (var scan in modes)
                 if (Mode(scan) == ModifierMode.OneShot) modifiers[scan] = ModifierMode.Idle;
+            if (modes.Length != 0) ModifierRevision++;
         }
         p.Down = true;
         p.PressedAt = time;
@@ -292,6 +316,7 @@ internal sealed class KeyboardState(IKeySink sink, bool shortcutsOnly = false, b
     {
         CancellationRevision++;
         held.Clear();
+        if (modifiers.Count != 0) ModifierRevision++;
         modifiers.Clear();
         foreach (var p in pointers.Values)
         {

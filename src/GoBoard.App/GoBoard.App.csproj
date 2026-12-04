@@ -15,7 +15,7 @@
     <DefineConstants Condition="'$(EnableDesktopDebug)' == 'true'">$(DefineConstants);GOBOARD_DESKTOP_DEBUG</DefineConstants>
   </PropertyGroup>
   <ItemGroup Condition="'$(EnableDesktopDebug)' != 'true'">
-    <Compile Remove="Desktop*.cs;SettingsInputCheck.cs" />
+    <Compile Remove="Desktop*.cs;SettingsInputCheck.cs;ClickModifierCheck.cs" />
   </ItemGroup>
   <ItemGroup>
     <EmbeddedResource Include="../../assets/branding/goboard.ico" LogicalName="GoBoard.Icon.ico" />

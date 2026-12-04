@@ -66,7 +66,10 @@ Desktop preview and a guarded native integration check (the latter temporarily f
 ```powershell
 dotnet run --project src/GoBoard.App -c Release -- --render-desktop .runtime\desktop-keyboard.png
 dotnet run --project src/GoBoard.App -c Release -- --desktop-input-check
+dotnet run --project src/GoBoard.App -c Release -- --click-modifier-check
 ```
+
+`--click-modifier-check` covers armed modifiers on mouse clicks. GoBoard leaves clicks on its own windows alone, so the check starts a disposable topmost target window in a child process. It moves the cursor there and sends real left/right clicks only after confirming the target is under the cursor. It checks that one-shot Ctrl/Alt and locked Shift/Ctrl reach both the button-down and button-up, that each one-shot is consumed exactly once, that no modifier or mask key stays held, and that the hook is removed when nothing is armed. It restores the cursor and the previous foreground window. Release physical modifiers first. Browser link behavior, SteamVR desktop-view clicks, and elevated targets remain manual acceptance checks.
 
 `GoBoard.exe --desktop-launch-check` starts the keyboard first and clicks its Settings button without injecting keys. Run it through `Start-Process -WindowStyle Hidden -Wait` to reproduce the PowerShell launcher's startup flags. It verifies that Settings is natively visible, has the normal taskbar window style, and is not topmost. This catches Windows applying the hidden-console startup hint to the first activating window even while WinForms reports `Visible=true`; the settings host explicitly shows that window after the hint is consumed.
 
