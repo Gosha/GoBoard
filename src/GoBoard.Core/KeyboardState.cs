@@ -135,7 +135,7 @@ internal sealed class KeyboardState(IKeySink sink, bool shortcutsOnly = false, b
         Revision++; ContentRevision++;
     }
     public ModifierMode Mode(ushort scan) => modifiers.GetValueOrDefault(scan);
-    // Changes whenever a logical modifier mode changes; click consumption is
+    // Changes whenever a click modifier mode changes; click consumption is
     // accepted only for the revision that the mouse hook actually applied.
     public int ModifierRevision { get; private set; }
     private ClickModifiers clickModifiers = ClickModifiers.None;
@@ -312,12 +312,21 @@ internal sealed class KeyboardState(IKeySink sink, bool shortcutsOnly = false, b
         }
     }
 
-    public void Cancel(double now, bool clearFocus = true)
+    public void Cancel(double now, bool clearFocus = true, bool preserveClickModifiers = false)
     {
         CancellationRevision++;
         held.Clear();
-        if (modifiers.Count != 0) ModifierRevision++;
-        modifiers.Clear();
+        if (preserveClickModifiers)
+        {
+            // Idle presentation changes must not re-arm a consumed click
+            // while its acknowledgement is still on the hook thread.
+            modifiers.Remove(0xe05b); // Win is keyboard-only.
+        }
+        else
+        {
+            if (modifiers.Count != 0) ModifierRevision++;
+            modifiers.Clear();
+        }
         foreach (var p in pointers.Values)
         {
             p.Held = null; p.Down = false; p.Released = now;

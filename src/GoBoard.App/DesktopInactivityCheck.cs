@@ -53,6 +53,37 @@ internal static class DesktopInactivityCheck
                 Require(!keyboard.HasOwnedKeys && !keyboard.State.HasHeldKeys, "Idle keyboard retained owned input.");
                 Require(keyboard.FloatingControls.Windows.All(w => !w.Visible), "Idle keyboard retained floating controls.");
                 var image = keyboard.Inactivity.IdleWindow;
+                if (mode == InactivityMode.Minimize)
+                {
+                    // A single logical Win press changes the key highlight without
+                    // installing the global modifier hook or injecting any input.
+                    var state = keyboard.State;
+                    var win = state.Keys.Single(k => k.Id == "Win");
+                    var key = win.Bounds;
+                    int[] ReadKey()
+                    {
+                        using var bitmap = new Bitmap(image.Width, image.Height);
+                        image.DrawToBitmap(bitmap, image.ClientRectangle);
+                        var colors = new List<int>();
+                        for (var y = (int)(key.Y * image.Height / state.Height); y < (key.Y + key.Height) * image.Height / state.Height; y++)
+                        for (var x = (int)(key.X * image.Width / state.Width); x < (key.X + key.Width) * image.Width / state.Width; x++)
+                            colors.Add(bitmap.GetPixel(x, y).ToArgb());
+                        return colors.ToArray();
+                    }
+                    var originalKey = ReadKey();
+                    var time = Stopwatch.GetTimestamp() / (double)Stopwatch.Frequency;
+                    state.Enter(1, 1, time);
+                    Require(state.Mode(win.Scan) == ModifierMode.Idle &&
+                        state.Press(1, 1, key.X + key.Width / 2, state.Height - key.Y - key.Height / 2, time, time),
+                        "Could not arm diagnostic Win.");
+                    state.Up(1, 1, time + .01);
+                    state.Leave(1, 1, time + .02);
+                    Pump(100);
+                    Require(!originalKey.SequenceEqual(ReadKey()), "Desktop miniature missed a modifier change.");
+                    state.Cancel(Stopwatch.GetTimestamp() / (double)Stopwatch.Frequency);
+                    Pump(100);
+                    Require(originalKey.SequenceEqual(ReadKey()), "Desktop miniature retained a cleared modifier.");
+                }
                 if (mode == InactivityMode.Hide) Require(!image.Visible, "Hide mode retained the keyboard image.");
                 else
                 {

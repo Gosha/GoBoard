@@ -33,7 +33,7 @@ internal static class ShortcutResizeCheck
             var pose = OpenVrPose.ToOpenVr(transform);
             Check(overlay.SetOverlayTransformAbsolute(handle, ETrackingUniverseOrigin.TrackingUniverseStanding, ref pose));
             graphics = new();
-            keyboard = new(system, overlay, handle, graphics, shortcutsOnly: !numpad);
+            keyboard = new(system, overlay, handle, graphics, shortcutsOnly: !numpad, enableModifierClicks: false);
             var grids = Enumerable.Range(1, ProgrammableKeySettings.MaxColumns).Reverse()
                 .SelectMany(c => Enumerable.Range(1, ProgrammableKeySettings.MaxRows).Reverse().Select(r => (Columns: c, Rows: r))).ToArray();
             // Include default settings before enablement, every size in both
@@ -143,6 +143,10 @@ internal static class ShortcutResizeCheck
                     Require(Math.Abs(texelAspect - 1) < .00001f, "Numpad toggle changed texel aspect");
                 }
                 using var pixels = new SKBitmap(texture);
+                // The fixed-size panel can still read back the preceding
+                // texture until the compositor has presented the new frame.
+                if (numpad)
+                    for (var frame = 0; frame < 2; frame++) overlay.WaitFrameSync(100);
                 Check(overlay.GetOverlayImageData(handle, pixels.GetPixels(), (uint)pixels.ByteCount, ref width, ref height));
                 if (numpad && !state.NumpadEnabled)
                 {
@@ -156,11 +160,45 @@ internal static class ShortcutResizeCheck
                 var identity = (next.Theme, Columns: numpad ? state.Width : next.ProgrammableKeys.Columns,
                     Rows: numpad ? state.Height : next.ProgrammableKeys.Rows, state.Height);
                 if (lastIdentity.HasValue && lastIdentity != identity)
-                    Require(lastFingerprint != fingerprint, "Panel image did not update");
+                    Require(lastFingerprint != fingerprint, $"Panel image did not update at {updates} ({lastIdentity} to {identity})");
                 lastIdentity = identity; lastFingerprint = fingerprint;
                 if (verifyInactivity)
                 {
                     var method = VROverlayInputMethod.Mouse;
+                    if (updates == 1)
+                    {
+                        // Change only logical state. The diagnostic has no mouse hook.
+                        var ctrl = state.Keys.First(k => k.Id == "Ctrl").Bounds;
+                        var time = Stopwatch.GetTimestamp() / (double)Stopwatch.Frequency + 1;
+                        state.Enter(0, 7, time);
+                        for (var i = 0; i < 2; i++)
+                        {
+                            time += .1;
+                            Require(state.Press(0, 7, ctrl.X + ctrl.Width / 2, state.Height - ctrl.Y - ctrl.Height / 2, time, time),
+                                "Could not arm diagnostic Ctrl");
+                            state.Up(0, 7, time + .01);
+                        }
+                        keyboard.SuppressInput(true, revealOnHover: true);
+                        string ReadMiniature(string name)
+                        {
+                            keyboard.EndFrame();
+                            Require(!keyboard.AcceptsKeyInput, "Refreshing the miniature enabled typing");
+                            for (var frame = 0; frame < 2; frame++) overlay.WaitFrameSync(100);
+                            Check(overlay.GetOverlayImageData(handle, pixels.GetPixels(), (uint)pixels.ByteCount, ref width, ref height));
+                            if (Environment.GetEnvironmentVariable("GOBOARD_INACTIVITY_ARTIFACTS") is { Length: > 0 } folder)
+                            {
+                                Directory.CreateDirectory(folder);
+                                using var preview = pixels.Resize(texture.WithSize(texture.Width / 4, texture.Height / 4), new SKSamplingOptions(SKFilterMode.Linear));
+                                using var png = preview.Encode(SKEncodedImageFormat.Png, 100);
+                                using var file = File.Create(Path.Combine(folder, $"vr-miniature-{name}.png"));
+                                png.SaveTo(file);
+                            }
+                            return Convert.ToHexString(SHA256.HashData(pixels.Bytes));
+                        }
+                        Require(ReadMiniature("locked") != fingerprint, "Miniature did not show locked Ctrl");
+                        state.Cancel(time + .2);
+                        Require(ReadMiniature("cleared") == fingerprint, "Miniature retained stale Ctrl after cancellation");
+                    }
                     keyboard.SuppressInput(true);
                     keyboard.BeginFrame(false);
                     Check(overlay.GetOverlayInputMethod(handle, ref method));

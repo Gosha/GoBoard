@@ -48,13 +48,7 @@ internal sealed class DesktopKeyboardForm : Form
     internal DesktopInactivity Inactivity => inactivity;
     internal bool AtDefaultPosition => Location == DefaultLocation(Screen.FromControl(this).WorkingArea);
     internal Rectangle KeyboardScreenBounds => new(Left, Top + HeaderHeight, ClientSize.Width, ClientSize.Height - HeaderHeight);
-    internal Bitmap IdleSnapshot()
-    {
-        var bitmap = new Bitmap(ClientSize.Width, ClientSize.Height - HeaderHeight);
-        using var graphics = Graphics.FromImage(bitmap);
-        frame?.Draw(graphics, new Rectangle(Point.Empty, bitmap.Size));
-        return bitmap;
-    }
+    internal void DrawKeyboard(Graphics graphics, Rectangle bounds) => frame?.Draw(graphics, bounds);
     internal Point SettingsPoint => new(SettingsButton.Left + SettingsButton.Width / 2, SettingsButton.Top + SettingsButton.Height / 2);
     internal Point KeyPoint(string id)
     {
@@ -102,7 +96,13 @@ internal sealed class DesktopKeyboardForm : Form
         ResizeEnd += (_, _) => dragging = false;
         DpiChanged += (_, _) => { Cancel(); ApplySize(); };
         LocationChanged += (_, _) => controls?.Update(applied, Visible && !closing);
-        VisibleChanged += (_, _) => { if (!Visible) { Cancel(); shortcuts?.Update(applied, false); controls?.Update(applied, false); } };
+        VisibleChanged += (_, _) =>
+        {
+            if (Visible) return;
+            Cancel(preserveClickModifiers: inactivity?.Dormant == true && !closing);
+            shortcuts?.Update(applied, false);
+            controls?.Update(applied, false);
+        };
     }
 
     // No activation on show, clicks, drag, or Windows' activate-on-hover mode.
@@ -158,7 +158,7 @@ internal sealed class DesktopKeyboardForm : Form
         var target = WindowsKeyboard.Foreground();
         if (target != output.Target)
         {
-            Cancel();
+            Cancel(preserveClickModifiers: clickHook.IsClickActivation(output.Target, target, keyboard.ClickModifiers));
             output.Target = target;
             keyboard.SetLayout(WindowsLayoutProvider.Get(target.Layout, applied.Geometry), Now);
             Invalidate();
@@ -278,7 +278,8 @@ internal sealed class DesktopKeyboardForm : Form
         if (previewOnly) return;
         if (clickHook.TakeConsumed() is { } revision) keyboard.ConsumeClickModifiers(revision);
         if (clickHook.TakeError() is { } message) { error = message; errorUntil = Now + 4; Console.Error.WriteLine(message); }
-        clickHook.Publish(Visible && !faulted && !closing ? keyboard.ClickModifiers : ClickModifiers.None);
+        var available = Visible || inactivity?.Dormant == true;
+        clickHook.Publish(available && !faulted && !closing ? keyboard.ClickModifiers : ClickModifiers.None);
     }
     protected override void OnMouseUp(MouseEventArgs e)
     {
@@ -320,20 +321,20 @@ internal sealed class DesktopKeyboardForm : Form
         settingsForm.Activate();
     }
 
-    private void CancelKeyboard()
+    private void CancelKeyboard(bool preserveClickModifiers = false)
     {
         audio.Cancel();
-        keyboard.Cancel(Now);
+        keyboard.Cancel(Now, preserveClickModifiers: preserveClickModifiers);
         keyCapture = false;
         try { output.ReleaseAll(); }
         catch (Exception ex) { faulted = true; error = ex.Message; errorUntil = Now + 4; }
     }
-    private void Cancel()
+    private void Cancel(bool preserveClickModifiers = false)
     {
         if (releasingCapture || keyboard == null) return;
         headerCapture = 0;
         controls?.Cancel();
-        CancelKeyboard();
+        CancelKeyboard(preserveClickModifiers);
     }
     private void Failed(Exception ex)
     {
@@ -359,12 +360,13 @@ internal sealed class DesktopKeyboardForm : Form
         var next = new DesktopFrame(pixels);
         frame?.Dispose();
         frame = next;
-        Invalidate();
+        if (inactivity?.Dormant == true) inactivity.RefreshImage();
+        else Invalidate();
     }
     protected override void OnPaint(PaintEventArgs e)
     {
         base.OnPaint(e);
-        frame?.Draw(e.Graphics, new Rectangle(0, HeaderHeight, ClientSize.Width, ClientSize.Height - HeaderHeight));
+        DrawKeyboard(e.Graphics, new Rectangle(0, HeaderHeight, ClientSize.Width, ClientSize.Height - HeaderHeight));
         var title = previewOnly ? "GoBoard · Desktop · Drag to move" : "GoBoard · " + WindowsKeyboard.TargetName(output.Target);
         TextRenderer.DrawText(e.Graphics, title, Font, new Rectangle(12, 0, Math.Max(0, SettingsButton.Left - 16), HeaderHeight), ForeColor,
             TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine);
