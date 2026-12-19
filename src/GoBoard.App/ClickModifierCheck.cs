@@ -165,9 +165,7 @@ internal static class ClickModifierCheck
                 Console.Out.Flush();
                 if (m.Msg is 0x202 or 0x205)
                 {
-                    // This synthetic poll expects the current post-click hold.
-                    // The immediate-release VR experiment can fail this assertion
-                    // even when an app handles the mouse message correctly.
+                    // Simulate a handler polling live state on the next frame.
                     Thread.Sleep(10);
                     static int Held(int vk) => (GetAsyncKeyState(vk) & 0x8000) != 0 ? 1 : 0;
                     var live = $"live ctrl={Held(0x11)} shift={Held(0x10)} alt={Held(0x12)}";

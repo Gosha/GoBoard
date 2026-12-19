@@ -15,10 +15,6 @@ internal sealed class ModifierClickHook : IDisposable
     private const nuint Marker = 0x474f4244; // Shared with WindowsKeyboard injections.
     private const int WmApp = 0x8000, WmInject = 0x8001, WmQuit = 0x12;
     private const int WmTimer = 0x113;
-    // Provisional. A local VR build is testing immediate release now that
-    // focus changes and minimization no longer clear locks on eligible clicks.
-    // The polling check demonstrates the timing gap, but does not establish
-    // whether Unity or Discord needs this delay or why it should be 40 ms.
     private const uint ReleaseDelayMs = 40;
     private const ushort MenuMaskKey = 0xe8; // Unassigned VK; stops a bare Alt-up activating menus.
 
