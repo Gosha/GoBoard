@@ -38,7 +38,7 @@ internal sealed class ModifierClickHook : IDisposable
     private readonly bool selfElevated = Elevated(Environment.ProcessId) == true;
     private volatile ClickModifiers current = ClickModifiers.None;
     private Activation activation;
-    internal sealed record Activation(nint Window, uint Process, int Revision, long At)
+    internal sealed record Activation(nint Window, uint Process, int Revision, long? ReleasedAt = null)
     {
         // A click can activate a frame and then focus one of its child controls.
         // Never carry a lock to another window, layout or later modifier revision.
@@ -46,13 +46,14 @@ internal sealed class ModifierClickHook : IDisposable
             previous.Window != 0 && previous.Layout != 0 && previous.Layout == next.Layout &&
             Window != 0 && Window == next.Window && Process == next.Process &&
             Revision == state.Revision && state.Locked.Length != 0 && state.OneShot.Length == 0 &&
-            now - At is >= 0 and <= 250;
+            (ReleasedAt is null || now - ReleasedAt.Value is >= 0 and <= 250);
     }
 
     public bool IsClickActivation(InputTarget previous, InputTarget next, ClickModifiers state) =>
         Volatile.Read(ref activation)?.Matches(previous, next, state, Environment.TickCount64) == true;
     private string error;
     private int consumedSignal = -1;
+    private TaskCompletionSource rearm;
     private Thread thread;
     private volatile uint threadId;
     private nint hook;
@@ -69,6 +70,7 @@ internal sealed class ModifierClickHook : IDisposable
     public void Publish(ClickModifiers modifiers)
     {
         if (disposed || ReferenceEquals(current, modifiers)) return;
+        var wasArmed = current.Any;
         current = modifiers;
         if (thread == null)
         {
@@ -77,8 +79,15 @@ internal sealed class ModifierClickHook : IDisposable
             thread = new Thread(() => Run(ready)) { IsBackground = true, Name = "GoBoard modifier clicks" };
             thread.Start();
             ready.Wait();
+            return;
         }
-        PostThreadMessage(threadId, WmApp, 0, 0);
+        if (wasArmed == modifiers.Any && (!modifiers.Any || installed)) return;
+        // Even if installed is still true, an earlier disarm may be removing
+        // the hook. Wait for the hook thread to observe this new armed state.
+        var readyAgain = modifiers.Any ? new TaskCompletionSource() : null;
+        Volatile.Write(ref rearm, readyAgain);
+        if (!PostThreadMessage(threadId, WmApp, 0, 0) || readyAgain?.Task.Wait(2000) == false)
+            error = "The modifier click hook did not respond.";
     }
 
     // The modifier revision a click consumed, for KeyboardState.ConsumeClickModifiers.
@@ -91,14 +100,17 @@ internal sealed class ModifierClickHook : IDisposable
         threadId = GetCurrentThreadId();
         try
         {
-            // The first Publish must not report readiness before WH_MOUSE_LL
-            // is actually installed. Later modifier changes use the live hook.
             try { WarmUp(); Refresh(); }
             finally { ready.Set(); }
             while (GetMessage(out var msg, 0, 0, 0) > 0)
             {
                 if (msg.Message == WmInject) Drain();
-                if (msg.Message == WmApp) Refresh();
+                if (msg.Message == WmApp)
+                {
+                    var request = Interlocked.Exchange(ref rearm, null);
+                    Refresh();
+                    request?.SetResult();
+                }
             }
         }
         finally
@@ -170,8 +182,15 @@ internal sealed class ModifierClickHook : IDisposable
                 if (click.Failed) return;
                 var up = new MouseInput { Type = 0, Flags = click.UpFlags, MouseData = click.XButton, ExtraInfo = Marker };
                 var input = Unsafe.As<MouseInput, WindowsKeyboard.Input>(ref up);
+                // Focus may move during the press or in the button-up handler.
+                // Only the matching release starts the focus grace period.
                 if (SendInput(1, [input], Marshal.SizeOf<WindowsKeyboard.Input>()) != 1)
+                {
                     error = $"Windows blocked the mouse release ({Marshal.GetLastWin32Error()}).";
+                    Volatile.Write(ref activation, null);
+                }
+                else if (activation is { ReleasedAt: null } held)
+                    Volatile.Write(ref activation, held with { ReleasedAt = Environment.TickCount64 });
                 Release(click.Modifiers);
             });
             return 1;
@@ -201,7 +220,7 @@ internal sealed class ModifierClickHook : IDisposable
             var array = inputs.ToArray();
             // Publish before SendInput: focus may change before it returns.
             if (state.Locked.Length != 0)
-                Volatile.Write(ref activation, new Activation(window, process, state.Revision, Environment.TickCount64));
+                Volatile.Write(ref activation, new Activation(window, process, state.Revision));
             var sent = SendInput((uint)array.Length, array, Marshal.SizeOf<WindowsKeyboard.Input>());
             if (sent == array.Length) return;
             var failure = Marshal.GetLastWin32Error();

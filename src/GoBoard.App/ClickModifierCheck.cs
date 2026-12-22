@@ -35,7 +35,7 @@ internal static class ClickModifierCheck
             var targetWindow = (nint)long.Parse(ready[1]);
             Require(new[] { 0x10, 0x11, 0x12 }.All(vk => (GetAsyncKeyState(vk) & 0x8000) == 0), "Release physical Shift/Ctrl/Alt before running this check.");
 
-            void Click(bool right, string expected, string why, bool immediateFollowUp = false)
+            void Click(bool right, string expected, string why, bool immediateFollowUp = false, int holdMs = 30)
             {
                 // Abort rather than click anything but the disposable target.
                 Require(GetWindowRect(targetWindow, out var rect), "The disposable target closed.");
@@ -43,7 +43,7 @@ internal static class ClickModifierCheck
                 SetCursorPos(center.X, center.Y);
                 var under = GetAncestor(WindowFromPoint(center), 2);
                 Require(under == targetWindow, $"The disposable target {targetWindow} is not under the cursor at {center} (found {under}); no click was sent.");
-                SendClick(right);
+                SendClick(right, holdMs);
                 foreach (var phase in new[] { "down", "up" })
                 {
                     var report = Next($"{why} {phase}");
@@ -62,7 +62,10 @@ internal static class ClickModifierCheck
             Require(hook.TakeConsumed() == 1, "One-shot Ctrl click was not reported as consumed.");
             Click(false, "ctrl=0 shift=0 alt=0", "Second click before republishing reused a consumed one-shot");
 
+            hook.Publish(ClickModifiers.None);
+            Require(SpinWait.SpinUntil(() => !hook.Installed, 3000), "The hook stayed installed after consuming Ctrl.");
             hook.Publish(new ClickModifiers(2, [0x2a], [], false));
+            Require(hook.Installed, "Re-arming Shift returned before the mouse hook was reinstalled.");
             Click(false, "ctrl=0 shift=1 alt=0", "One-shot Shift left click");
             Require(hook.TakeConsumed() == 2, "One-shot Shift was not reported as consumed.");
 
@@ -92,7 +95,7 @@ internal static class ClickModifierCheck
             keyboard.Cancel(2.3, preserveClickModifiers: true);
             hook.Publish(keyboard.ClickModifiers);
             var before = WindowsKeyboard.Foreground();
-            Click(false, "ctrl=1 shift=0 alt=0", "Locked Ctrl while minimized");
+            Click(false, "ctrl=1 shift=0 alt=0", "Long locked Ctrl click while minimized", holdMs: 350);
             var actual = WindowsKeyboard.Foreground();
             Require(before.Window == targetWindow && actual.Window == targetWindow && before.Focus != actual.Focus,
                 "The disposable target did not change focused controls.");
@@ -172,7 +175,7 @@ internal static class ClickModifierCheck
         }
     }
 
-    private static void SendClick(bool right)
+    private static void SendClick(bool right, int holdMs)
     {
         var inputs = new MouseInput[]
         {
@@ -182,7 +185,7 @@ internal static class ClickModifierCheck
         foreach (var input in inputs)
         {
             Require(SendInput(1, [input], Marshal.SizeOf<MouseInput>()) == 1, "Windows blocked the test click.");
-            if (input.Flags is 0x0008 or 0x0002) Thread.Sleep(30);
+            if (input.Flags is 0x0008 or 0x0002) Thread.Sleep(holdMs);
         }
     }
 
