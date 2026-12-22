@@ -9,17 +9,18 @@ using Valve.VR;
 namespace GoBoard.Vr;
 
 internal sealed class KeyboardOverlay(CVRSystem system, CVROverlay overlay, ulong handle, OverlayGraphics graphics,
-    bool shortcutsOnly = false, WindowsKeyboard sharedOutput = null) : IDisposable
+    bool shortcutsOnly = false, WindowsKeyboard sharedOutput = null, bool enableModifierClicks = true) : IDisposable
 {
     private readonly WindowsKeyboard output = sharedOutput ?? new();
     private InputTarget observedTarget;
     private readonly KeyAudio audio = new();
     // Main keyboard only: shortcut buttons ignore logical modifiers.
-    private readonly ModifierClickHook clickHook = shortcutsOnly ? null : new();
+    private readonly ModifierClickHook clickHook = shortcutsOnly || !enableModifierClicks ? null : new();
     private KeyboardState keyboard;
     private readonly OverlayPointers pointers = new();
     private readonly TrackedDevicePose_t[] devices = new TrackedDevicePose_t[OpenVR.k_unMaxTrackedDeviceCount];
-    private bool enabled, faulted, resizing, geometryApplied;
+    private bool available, faulted, resizing, geometryApplied;
+    internal bool AcceptsKeyInput => available && !inputSuppressed;
     private string theme = BoardThemes.Default;
     private EffectSettings effects = new();
     private readonly AnimatedKeyboardRenderer renderer = new();
@@ -30,10 +31,9 @@ internal sealed class KeyboardOverlay(CVRSystem system, CVROverlay overlay, ulon
     private readonly ulong left = SourcePath("/user/hand/left"), right = SourcePath("/user/hand/right");
     private static double Now => Stopwatch.GetTimestamp() / (double)Stopwatch.Frequency;
     internal KeyboardState State => keyboard ??= new KeyboardState(output, shortcutsOnly);
-    public bool Engaged => enabled && (State.FocusedDevices.Any() || State.HasHeldKeys);
+    public bool Engaged => AcceptsKeyInput && (State.FocusedDevices.Any() || State.HasHeldKeys);
     private bool inputSuppressed, hoverReveal;
     public bool RevealHovered => hoverReveal && State.FocusedDevices.Any();
-    internal bool AcceptsKeyInput => enabled;
 
     public void SuppressInput(bool suppress, bool revealOnHover = false)
     {
@@ -41,7 +41,7 @@ internal sealed class KeyboardOverlay(CVRSystem system, CVROverlay overlay, ulon
         if (inputSuppressed == suppress && hoverReveal == revealOnHover) return;
         inputSuppressed = suppress;
         hoverReveal = revealOnHover;
-        Cancel(); acceptAfter = Now;
+        Cancel(preserveClickModifiers: true); acceptAfter = Now;
         var inputResult = overlay.SetOverlayInputMethod(handle, suppress && !hoverReveal ? VROverlayInputMethod.None : VROverlayInputMethod.Mouse);
         if (inputResult != EVROverlayError.None) throw new InvalidOperationException($"Idle keyboard input method: {inputResult}");
         ApplyGeometry();
@@ -148,7 +148,6 @@ internal sealed class KeyboardOverlay(CVRSystem system, CVROverlay overlay, ulon
 
     public void BeginFrame(bool active, uint? grabbingController = null, bool isResizing = false)
     {
-        active &= !inputSuppressed;
         if (resizing != isResizing)
         {
             resizing = isResizing;
@@ -158,7 +157,7 @@ internal sealed class KeyboardOverlay(CVRSystem system, CVROverlay overlay, ulon
         var target = WindowsKeyboard.Foreground();
         if (target != observedTarget)
         {
-            Cancel(clearFocus: false);
+            CancelForTargetChange(target);
             output.Target = target;
             observedTarget = target;
             State.SetLayout(WindowsLayoutProvider.Get(target.Layout, geometry), Now);
@@ -166,8 +165,8 @@ internal sealed class KeyboardOverlay(CVRSystem system, CVROverlay overlay, ulon
             Console.WriteLine($"Windows input layout: {State.Layout.Name}, HKL {unchecked((uint)(long)target.Layout):X8}.");
             if (!faulted) status = targetStatus;
         }
-        if (active != enabled) { Cancel(); acceptAfter = Now; }
-        enabled = active;
+        if (active != available) { Cancel(); acceptAfter = Now; }
+        available = active;
         State.SetGrabOwner(grabbingController, Now);
         if (faulted)
         {
@@ -179,12 +178,18 @@ internal sealed class KeyboardOverlay(CVRSystem system, CVROverlay overlay, ulon
         SyncClickModifiers();
     }
 
+    private void CancelForTargetChange(InputTarget target)
+    {
+        var activation = clickHook?.IsClickActivation(observedTarget, target, State.ClickModifiers) == true;
+        Cancel(clearFocus: false, preserveClickModifiers: activation);
+    }
+
     private void SyncClickModifiers()
     {
         if (clickHook == null) return;
         if (clickHook.TakeConsumed() is { } revision) State.ConsumeClickModifiers(revision);
         if (clickHook.TakeError() is { } error) { status = error; lastErrorTime = Now; Console.Error.WriteLine(error); }
-        clickHook.Publish(enabled && !faulted ? State.ClickModifiers : ClickModifiers.None);
+        clickHook.Publish(available && !faulted ? State.ClickModifiers : ClickModifiers.None);
     }
 
     public void Process(VREvent_t e)
@@ -224,9 +229,9 @@ internal sealed class KeyboardOverlay(CVRSystem system, CVROverlay overlay, ulon
                 case EVREventType.VREvent_MouseMove when e.eventAgeSeconds <= 0.20f:
                     // This controller-identified event was delivered to this
                     // overlay. The global hover query cannot identify its hand.
-                    State.ObserveMotion(pointer.Value, device.Value, x, y, time, now, enabled || hoverReveal);
+                    State.ObserveMotion(pointer.Value, device.Value, x, y, time, now, AcceptsKeyInput || hoverReveal);
                     break;
-                case EVREventType.VREvent_MouseButtonDown when enabled && !faulted && e.data.mouse.button == (uint)EVRMouseButton.Left:
+                case EVREventType.VREvent_MouseButtonDown when AcceptsKeyInput && !faulted && e.data.mouse.button == (uint)EVRMouseButton.Left:
                     if (!State.Press(pointer.Value, device, x, y, time, now))
                         Console.WriteLine($"Keyboard down rejected: controller {device}, laser slot {slot}, age {e.eventAgeSeconds:F3}s.");
                     else audio.Click(pointerId: pointer.Value,
@@ -240,28 +245,31 @@ internal sealed class KeyboardOverlay(CVRSystem system, CVROverlay overlay, ulon
         catch (Exception ex) { Failed(ex); }
     }
 
-    public void EndFrame()
+    public void EndFrame(bool panelVisible = true)
     {
         SyncClickModifiers();
-        if (!enabled && !hoverReveal) return;
-        if (!faulted)
+        if (!available) return;
+        if (!faulted && (AcceptsKeyInput || hoverReveal))
         {
             try
             {
                 // Focus can change between event draining and key-repeat processing.
-                if (WindowsKeyboard.Foreground() != output.Target) Cancel(clearFocus: false);
+                var target = WindowsKeyboard.Foreground();
+                if (target != output.Target) CancelForTargetChange(target);
                 if (State.FocusedDevices.Any() || State.HasHeldKeys)
                 {
                     system.GetDeviceToAbsoluteTrackingPose(ETrackingUniverseOrigin.TrackingUniverseStanding, 0, devices);
                     foreach (var device in State.FocusedDevices)
                         if (device >= devices.Length || !devices[device].bDeviceIsConnected || !devices[device].bPoseIsValid)
                         { State.LoseDevice(device, Now); audio.Cancel(device); }
-                    if (enabled) State.Tick(Now);
+                    if (AcceptsKeyInput) State.Tick(Now);
                 }
             }
             catch (Exception ex) { Failed(ex); }
         }
-        if (!enabled) return;
+        // A minimized or translucent panel still displays live modifier state.
+        // The renderer skips unchanged frames. Fully hidden panels need no draw.
+        if (!panelVisible) return;
         var shift = State.Shift || WindowsKeyboard.PhysicalShift;
         var altGr = State.AltGr || WindowsKeyboard.PhysicalAltGr ||
             (State.Mode(0x1d) != ModifierMode.Idle && State.Mode(0x38) != ModifierMode.Idle);
@@ -293,10 +301,10 @@ internal sealed class KeyboardOverlay(CVRSystem system, CVROverlay overlay, ulon
         graphics.Upload(overlay, handle, bitmap);
     }
 
-    private void Cancel(bool clearFocus = true)
+    private void Cancel(bool clearFocus = true, bool preserveClickModifiers = false)
     {
         audio.Cancel();
-        try { State.Cancel(Now, clearFocus); output.ReleaseAll(); }
+        try { State.Cancel(Now, clearFocus, preserveClickModifiers); output.ReleaseAll(); }
         catch (Exception ex) { faulted = true; status = ex.Message; lastErrorTime = Now; Console.Error.WriteLine(status); }
     }
     private void Failed(Exception ex)

@@ -21,6 +21,42 @@ public sealed class KeyboardStateTests
     }
 
     [Fact]
+    public void MinimizeAndRevealPreserveClickLockAndPendingConsumption()
+    {
+        var sink = new Sink();
+        var state = new KeyboardState(sink);
+        state.Enter(0, 7, 1);
+        void Tap(string id, double time)
+        {
+            var b = state.Keys.First(k => k.Id == id).Bounds;
+            Assert.True(state.Press(0, 7, b.X + b.Width / 2, state.Height - b.Y - b.Height / 2, time, time));
+            state.Up(0, 7, time + .01);
+        }
+        Tap("Ctrl", 1.1);
+        Tap("Ctrl", 1.2);
+        Tap("Shift", 1.3);
+        Tap("Win", 1.4);
+        var click = state.ClickModifiers;
+        state.Leave(0, 7, 1.5);
+        state.Cancel(2.5, preserveClickModifiers: true);
+        Assert.Same(click, state.ClickModifiers);
+        Assert.Equal(ModifierMode.Idle, state.Mode(0xe05b));
+        Assert.True(state.ConsumeClickModifiers(click.Revision));
+        Assert.Equal(ModifierMode.Idle, state.Mode(0x2a));
+        Assert.Equal(new ushort[] { 0x1d }, state.ClickModifiers.Chord(false));
+
+        state.Cancel(2.7, preserveClickModifiers: true);
+        state.Enter(0, 7, 3);
+        state.Cancel(3.1, preserveClickModifiers: true);
+        Assert.Empty(state.FocusedDevices);
+        state.Enter(0, 7, 3.2);
+        Assert.Equal(ModifierMode.Locked, state.Mode(0x1d));
+        Assert.Empty(sink.Events);
+        state.Cancel(4);
+        Assert.False(state.ClickModifiers.Any);
+    }
+
+    [Fact]
     public void VerifiedInteractions()
     {
         static void Require(bool ok, string why) { if (!ok) throw new InvalidOperationException(why); }

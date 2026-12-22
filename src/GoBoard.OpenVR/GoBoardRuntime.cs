@@ -248,14 +248,15 @@ public static int Run(string[] args)
                 shortcuts.ApplySettings(settings.Current);
                 appliedSettings = settings.Current;
             }
-            // Use the ordinary hidden path for input, grabs, resize and shortcuts.
-            // Settings remains independently accessible in the dashboard.
+            // Idle suppresses typing and manipulation, but desktop clicks
+            // still use armed modifiers until the dashboard becomes unavailable.
             keyboard.SuppressInput(inactivity.Dormant, inactivity.CanRevealFromKeyboard);
             var visible = follower.Update(shortcuts.GrabOwner.HasValue,
                 nativeKeyboardVisible: nativeKeyboard.IsVisible(), inactivity: inactivity);
-            var interactive = visible && !inactivity.Dormant && !cancel.IsCancellationRequested;
+            var available = visible && !cancel.IsCancellationRequested;
+            var interactive = available && !inactivity.Dormant;
             shortcuts.Update(interactive, resize.Scale, grab.ActiveGrab != null ? grab.Controller : null, resize.Active);
-            keyboard.BeginFrame(interactive,
+            keyboard.BeginFrame(available,
                 grab.ActiveGrab != null ? grab.Controller : shortcuts.GrabOwner, resize.Active);
             controls.Update(appliedSettings, interactive,
                 grab.ActiveGrab == null && !shortcuts.GrabOwner.HasValue && !resize.Active, resize.Scale);
@@ -272,7 +273,7 @@ public static int Run(string[] args)
                 if (!cancel.IsCancellationRequested) keyboard.Process(vrEvent);
             }
             if (cancel.IsCancellationRequested) break;
-            keyboard.EndFrame();
+            keyboard.EndFrame(panelVisible: inactivity.Opacity > 0);
             inactivity.Update(appliedSettings.Inactivity, timer.Elapsed.TotalSeconds, visible,
                 keyboard.Engaged || controls.Engaged || shortcuts.Engaged || resize.Hovered,
                 grab.Hovered || keyboard.RevealHovered, grab.ActiveGrab != null || resize.Active || shortcuts.GrabOwner.HasValue,

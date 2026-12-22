@@ -49,6 +49,7 @@ internal sealed class DesktopInactivity(DesktopKeyboardForm owner) : IDisposable
     public bool Dormant => dormant;
     internal Form RevealWindow => prompt;
     internal Form IdleWindow => image;
+    public void RefreshImage() { if (image.Visible) image.Invalidate(); }
     private static Surface Create(bool passive) => new(passive)
     {
         Text = passive ? "GoBoard idle keyboard" : "GoBoard reveal keyboard",
@@ -67,6 +68,8 @@ internal sealed class DesktopInactivity(DesktopKeyboardForm owner) : IDisposable
         if (!initialized)
         {
             initialized = true;
+            // Borrow the current host frame at paint time, even while the owner is hidden.
+            image.Paint += (_, e) => owner.DrawKeyboard(e.Graphics, image.ClientRectangle);
             using var pixels = GrabHandleRenderer.Render(0, dormant: true);
             using var bgra = pixels.Copy(SkiaSharp.SKColorType.Bgra8888);
             using var borrowed = DesktopFrame.BorrowBitmap(bgra);
@@ -90,8 +93,6 @@ internal sealed class DesktopInactivity(DesktopKeyboardForm owner) : IDisposable
             dormant = state.Dormant;
             if (dormant)
             {
-                image.Image?.Dispose();
-                image.Image = owner.IdleSnapshot();
                 owner.Hide(); // Existing visibility cleanup releases owned keys and captures.
             }
             else

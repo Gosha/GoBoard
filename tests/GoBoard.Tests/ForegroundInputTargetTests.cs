@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using GoBoard.Core;
 using GoBoard.Platform.Windows;
 using Xunit;
 
@@ -6,6 +7,42 @@ namespace GoBoard.Tests;
 
 public sealed class ForegroundInputTargetTests
 {
+    [Fact]
+    public void OnlyTheFreshlyClickedWindowCanKeepTheSameLock()
+    {
+        var activation = new ModifierClickHook.Activation(100, 1, 7, ReleasedAt: 1000);
+        var previous = new InputTarget(99, 0x04090409, 2, 99, 11);
+        var frame = new InputTarget(100, previous.Layout, 1, 100, 10);
+        var child = frame with { Focus = 200 };
+        var locked = new ClickModifiers(7, [], [0x1d], false);
+        Assert.True(activation.Matches(previous, frame, locked, 1010));
+        Assert.True(activation.Matches(frame, child, locked, 1030));
+        Assert.False(activation.Matches(previous, child with { Window = 101 }, locked, 1030));
+        Assert.False(activation.Matches(previous, child with { Process = 3 }, locked, 1030));
+        Assert.False(activation.Matches(previous, child with { Layout = 0x041d041d }, locked, 1030));
+        Assert.False(activation.Matches(previous, default, locked, 1030));
+        Assert.False(activation.Matches(default, child, locked, 1030));
+        Assert.False(activation.Matches(previous, child, locked, 1251));
+        Assert.False(activation.Matches(previous, child, locked with { Revision = 8 }, 1030));
+        Assert.False(activation.Matches(previous, child, locked with { OneShot = [0x2a] }, 1030));
+    }
+
+    [Fact]
+    public void HeldClickKeepsItsLockUntilTheGracePeriodAfterReleaseExpires()
+    {
+        var held = new ModifierClickHook.Activation(100, 1, 7);
+        var frame = new InputTarget(100, 0x04090409, 1, 100, 10);
+        var child = frame with { Focus = 200 };
+        var locked = new ClickModifiers(7, [], [0x1d], false);
+        Assert.True(held.Matches(frame, child, locked, 1000));
+        Assert.True(held.Matches(frame, child, locked, 5000));
+        Assert.False(held.Matches(frame, child with { Window = 101 }, locked, 5000));
+        Assert.False(held.Matches(frame, child with { Layout = 0x041d041d }, locked, 5000));
+        var released = held with { ReleasedAt = 5000 };
+        Assert.True(released.Matches(frame, child, locked, 5250));
+        Assert.False(released.Matches(frame, child, locked, 5251));
+    }
+
     [Fact]
     public void EditorLayoutFollowsSwitchesWhileFrameLayoutStaysSwedish()
     {
