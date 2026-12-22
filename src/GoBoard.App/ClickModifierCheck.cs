@@ -50,8 +50,6 @@ internal static class ClickModifierCheck
                     var wanted = $"{phase} {(right ? 'R' : 'L')} {expected}";
                     Require(report == wanted, $"{why}: expected '{wanted}', target saw '{report}'.");
                 }
-                var live = Next($"{why} live");
-                Require(live == $"live {expected}", $"{why}: expected '{expected}' during click handling, target saw '{live}'.");
                 if (immediateFollowUp) return;
                 Require(SpinWait.SpinUntil(() => new[] { 0x10, 0x11, 0x12, 0xe8 }.All(vk => (GetAsyncKeyState(vk) & 0x8000) == 0), 500),
                     $"{why}: a modifier stayed held.");
@@ -161,22 +159,14 @@ internal static class ClickModifierCheck
             {
                 var keys = (long)m.WParam;
                 // MK_CONTROL/MK_SHIFT come with the message; Alt uses the queue's key state.
-                Console.WriteLine($"{report} ctrl={((keys & 8) != 0 ? 1 : 0)} shift={((keys & 4) != 0 ? 1 : 0)} alt={((GetKeyState(0x12) & 0x8000) != 0 ? 1 : 0)}");
+                var alt = (GetKeyState(0x12) & 0x8000) != 0;
+                var up = m.Msg is 0x202 or 0x205;
+                // Finish capture cleanup and model an editor changing panes before the next click.
+                base.WndProc(ref m);
+                if (up && (keys & 8) != 0) (first.Focused ? second : first).Focus();
+                Console.WriteLine($"{report} ctrl={((keys & 8) != 0 ? 1 : 0)} shift={((keys & 4) != 0 ? 1 : 0)} alt={(alt ? 1 : 0)}");
                 Console.Out.Flush();
-                if (m.Msg is 0x202 or 0x205)
-                {
-                    // Simulate a handler polling live state on the next frame.
-                    Thread.Sleep(10);
-                    static int Held(int vk) => (GetAsyncKeyState(vk) & 0x8000) != 0 ? 1 : 0;
-                    var live = $"live ctrl={Held(0x11)} shift={Held(0x10)} alt={Held(0x12)}";
-                    // Complete WinForms capture cleanup before signalling the next click.
-                    base.WndProc(ref m);
-                    // Model an editor moving focus to another pane on selection.
-                    if ((keys & 8) != 0) (first.Focused ? second : first).Focus();
-                    Console.WriteLine(live);
-                    Console.Out.Flush();
-                    return;
-                }
+                return;
             }
             base.WndProc(ref m);
         }

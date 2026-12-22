@@ -7,15 +7,13 @@ namespace GoBoard.Platform.Windows;
 
 // Applies armed logical modifiers to the next mouse click outside GoBoard,
 // e.g. Ctrl+click to open a link in a new tab. Keyboard strokes stay balanced
-// per key; this hook also covers live key polling just after mouse-up.
+// per key; the hook releases modifiers immediately after button-up.
 // The low-level hook is installed only while a modifier is armed or a
 // modified click is still held, on its own thread so rendering cannot stall it.
 internal sealed class ModifierClickHook : IDisposable
 {
     private const nuint Marker = 0x474f4244; // Shared with WindowsKeyboard injections.
     private const int WmApp = 0x8000, WmInject = 0x8001, WmQuit = 0x12;
-    private const int WmTimer = 0x113;
-    private const uint ReleaseDelayMs = 40;
     private const ushort MenuMaskKey = 0xe8; // Unassigned VK; stops a bare Alt-up activating menus.
 
     [StructLayout(LayoutKind.Explicit, Size = 40)]
@@ -59,8 +57,6 @@ internal sealed class ModifierClickHook : IDisposable
     private volatile uint threadId;
     private nint hook;
     private Pending pending; // Hook thread only.
-    private ushort[] releasing = [];
-    private nuint releaseTimer;
     private readonly Queue<Action> work = new(); // Hook thread only.
     private int appliedRevision = -1; // Hook thread only.
     private bool disposed;
@@ -103,17 +99,11 @@ internal sealed class ModifierClickHook : IDisposable
             {
                 if (msg.Message == WmInject) Drain();
                 if (msg.Message == WmApp) Refresh();
-                if (msg.Message == WmTimer && msg.WParam == releaseTimer)
-                {
-                    FinishRelease();
-                    Refresh();
-                }
             }
         }
         finally
         {
             Drain();
-            FinishRelease();
             if (pending is { Failed: false }) Release(pending.Modifiers); // The button-up still arrives physically.
             pending = null;
             if (hook != 0) { UnhookWindowsHookEx(hook); hook = 0; }
@@ -136,7 +126,7 @@ internal sealed class ModifierClickHook : IDisposable
 
     private void Refresh()
     {
-        var wanted = current.Any || pending != null || releasing.Length != 0 || work.Count != 0;
+        var wanted = current.Any || pending != null || work.Count != 0;
         if (wanted && hook == 0)
         {
             hook = SetWindowsHookEx(14, proc, GetModuleHandle(null), 0); // WH_MOUSE_LL
@@ -181,18 +171,8 @@ internal sealed class ModifierClickHook : IDisposable
                 var up = new MouseInput { Type = 0, Flags = click.UpFlags, MouseData = click.XButton, ExtraInfo = Marker };
                 var input = Unsafe.As<MouseInput, WindowsKeyboard.Input>(ref up);
                 if (SendInput(1, [input], Marshal.SizeOf<WindowsKeyboard.Input>()) != 1)
-                {
                     error = $"Windows blocked the mouse release ({Marshal.GetLastWin32Error()}).";
-                    Release(click.Modifiers);
-                    return;
-                }
-                // Some applications sample GetAsyncKeyState when processing
-                // the click, after Windows has dispatched the mouse message.
-                // Keep pumping hook events while giving them a frame to poll.
-                if (click.Modifiers.Length == 0) return;
-                releasing = click.Modifiers;
-                releaseTimer = SetTimer(0, 0, ReleaseDelayMs, 0);
-                if (releaseTimer == 0) FinishRelease();
+                Release(click.Modifiers);
             });
             return 1;
         }
@@ -200,29 +180,27 @@ internal sealed class ModifierClickHook : IDisposable
         var state = current;
         var includeOneShot = state.Revision != appliedRevision;
         var chord = state.Chord(includeOneShot)
-            .Where(scan => releasing.Contains(scan) || (GetAsyncKeyState(PhysicalKey(scan)) & 0x8000) == 0).ToArray();
-        // Even a plain follow-up click must be ordered after our key-ups.
+            .Where(scan => (GetAsyncKeyState(PhysicalKey(scan)) & 0x8000) == 0).ToArray();
         Volatile.Write(ref activation, null);
-        if ((chord.Length == 0 && releasing.Length == 0) || !AcceptsInjection(info.X, info.Y, out var window, out var process))
+        if (chord.Length == 0 || !AcceptsInjection(info.X, info.Y, out var window, out var process))
             return CallNextHookEx(0, code, wParam, lParam);
 
         var data = message == 0x20b ? xButton : 0;
         var pressed = pending = new(button.UpMessage, button.UpFlags, data, chord);
-        if (chord.Length != 0 && includeOneShot && state.OneShot.Length != 0)
+        if (includeOneShot && state.OneShot.Length != 0)
         {
             appliedRevision = state.Revision;
             Volatile.Write(ref consumedSignal, state.Revision);
         }
         Enqueue(() =>
         {
-            FinishRelease();
             // Modifiers-down and the same button-down in one ordered batch.
             var inputs = chord.Select(scan => WindowsKeyboard.MakeInput(scan, up: false)).ToList();
             var mouse = new MouseInput { Type = 0, Flags = button.Down, MouseData = data, ExtraInfo = Marker };
             inputs.Add(Unsafe.As<MouseInput, WindowsKeyboard.Input>(ref mouse));
             var array = inputs.ToArray();
             // Publish before SendInput: focus may change before it returns.
-            if (state.Locked.Length != 0 && chord.Length != 0)
+            if (state.Locked.Length != 0)
                 Volatile.Write(ref activation, new Activation(window, process, state.Revision, Environment.TickCount64));
             var sent = SendInput((uint)array.Length, array, Marshal.SizeOf<WindowsKeyboard.Input>());
             if (sent == array.Length) return;
@@ -234,15 +212,6 @@ internal sealed class ModifierClickHook : IDisposable
             error = $"Windows blocked the modifier click ({failure}). Try a non-admin app.";
         });
         return 1; // Swallow the original button-down.
-    }
-
-    private void FinishRelease()
-    {
-        if (releaseTimer != 0) KillTimer(0, releaseTimer);
-        releaseTimer = 0;
-        if (releasing.Length == 0) return;
-        Release(releasing);
-        releasing = [];
     }
 
     private void Release(ushort[] modifiers)
@@ -319,8 +288,6 @@ internal sealed class ModifierClickHook : IDisposable
     [DllImport("user32.dll")] private static extern int GetMessage(out Msg msg, nint hwnd, uint min, uint max);
     [DllImport("user32.dll")] private static extern bool PeekMessage(out Msg msg, nint hwnd, uint min, uint max, uint remove);
     [DllImport("user32.dll")] private static extern bool PostThreadMessage(uint thread, int message, nuint wParam, nint lParam);
-    [DllImport("user32.dll")] private static extern nuint SetTimer(nint hwnd, nuint id, uint milliseconds, nint callback);
-    [DllImport("user32.dll")] private static extern bool KillTimer(nint hwnd, nuint id);
     [DllImport("user32.dll", SetLastError = true)] private static extern uint SendInput(uint count, WindowsKeyboard.Input[] inputs, int size);
     [DllImport("user32.dll")] private static extern short GetAsyncKeyState(int virtualKey);
     [DllImport("user32.dll")] private static extern nint WindowFromPoint(Point point);
