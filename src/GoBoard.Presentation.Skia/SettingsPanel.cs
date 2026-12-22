@@ -150,10 +150,9 @@ internal static class SettingsPanel
         foreach (var c in SettingsControls.ForPage(pointers?.Page ?? SettingsPage.General, settings, layout, slot))
         {
             var preset = SettingsControls.SoundFor(c.Action);
-            var selected = preset == KeySounds.Canonical(settings.Sound) ||
+            var (idleSelected, labelText) = inactivityPage ? SettingsControls.InactivityState(c, settings) : (false, c.Label);
+            var selected = idleSelected || preset == KeySounds.Canonical(settings.Sound) ||
                 c.Action == SettingsAction.ToggleSound && settings.SoundEnabled ||
-                c.Action == SettingsAction.ToggleKeepVisibleAtDefaultPosition && settings.Inactivity.KeepVisibleAtDefaultPosition ||
-                c.Action == SettingsAction.ToggleRememberPosition && settings.RememberPosition ||
                 c.Action == SettingsAction.ToggleStickDistance && settings.StickDistanceEnabled ||
                 c.Action == SettingsAction.ToggleNumpadButton && settings.NumpadButtonEnabled ||
                 c.Action == SettingsAction.SteamSoft && BoardThemes.Normalize(settings.Theme) == BoardThemes.SteamSoft ||
@@ -161,10 +160,6 @@ internal static class SettingsPanel
                 c.Action == SettingsAction.GeneralTab && !effectsPage && !shortcutsPage && !inactivityPage && !grabPage || c.Action == SettingsAction.EffectsTab && effectsPage ||
                 c.Action == SettingsAction.InactivityTab && inactivityPage ||
                 c.Action == SettingsAction.GrabTab && grabPage ||
-                c.Action == SettingsAction.IdleOff && settings.Inactivity.Mode == InactivityMode.Off ||
-                c.Action == SettingsAction.IdleHide && settings.Inactivity.Mode == InactivityMode.Hide ||
-                c.Action == SettingsAction.IdleMinimize && settings.Inactivity.Mode == InactivityMode.Minimize ||
-                c.Action == SettingsAction.IdleTransparent && settings.Inactivity.Mode == InactivityMode.Transparent ||
                 c.Action == SettingsAction.ShortcutsTab && shortcutsPage ||
                 c.Action == SettingsAction.ToggleShortcuts && settings.ProgrammableKeys.Enabled ||
                 c.Action == SettingsControls.SlotAction(slot) ||
@@ -226,9 +221,7 @@ internal static class SettingsPanel
             }
             paint.Color = !enabled ? colors.TextDisabled : selected ? colors.TextOnAccent : text;
             if (softTheme) paint.Color = selected ? KeyboardStyle.Soft.Colors.KeyLabelAccent : KeyboardStyle.Soft.Colors.KeyLabel;
-            var title = c.Action == SettingsAction.ToggleSound ? settings.SoundEnabled ? "On" : "Off" : c.Label;
-            if (c.Action == SettingsAction.ToggleKeepVisibleAtDefaultPosition) title = settings.Inactivity.KeepVisibleAtDefaultPosition ? "On" : "Off";
-            if (c.Action == SettingsAction.ToggleRememberPosition) title = settings.RememberPosition ? "On" : "Off";
+            var title = c.Action == SettingsAction.ToggleSound ? settings.SoundEnabled ? "On" : "Off" : labelText;
             if (c.Action == SettingsAction.ToggleStickDistance) title = settings.StickDistanceEnabled ? "On" : "Off";
             if (c.Action == SettingsAction.ToggleNumpadButton) title = settings.NumpadButtonEnabled ? "Numpad button: Shown" : "Numpad button: Hidden";
             if (c.Action == SettingsAction.Autostart) title = autostart.ButtonLabel;

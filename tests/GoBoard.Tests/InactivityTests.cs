@@ -290,6 +290,47 @@ public sealed class InactivityTests
         Assert.Equal(new InactivitySettings(), new BoardSettings { Inactivity = null }.Normalize().Inactivity);
     }
 
+    [Theory]
+    [InlineData("IdleOff", "Off")]
+    [InlineData("IdleHide", "Hide")]
+    [InlineData("IdleMinimize", "Minimize")]
+    [InlineData("IdleTransparent", "Transparent")]
+    public void ClickingAModeSelectsOnlyThatMode(string actionName, string label)
+    {
+        var action = Enum.Parse<SettingsAction>(actionName);
+        var control = SettingsControls.Inactivity.Single(c => c.Action == action);
+        var b = control.Bounds;
+        var hit = SettingsControls.Hit(b.X + b.Width / 2, b.Y + b.Height / 2, SettingsPage.Inactivity);
+        Assert.Equal(action, hit);
+        var settings = SettingsControls.Apply(action, new BoardSettings
+        {
+            Inactivity = new()
+            {
+                Mode = action == SettingsAction.IdleOff ? InactivityMode.Hide : InactivityMode.Off,
+                KeepVisibleAtDefaultPosition = false
+            }
+        });
+        Assert.Equal(Enum.Parse<InactivityMode>(label), settings.Inactivity.Mode);
+        var selected = Assert.Single(SettingsControls.Inactivity, c => SettingsControls.InactivityState(c, settings).Selected);
+        Assert.Same(control, selected);
+        Assert.Equal(label, SettingsControls.InactivityState(selected, settings).Label);
+    }
+
+    [Fact]
+    public void PositionToggleLabelsFollowTheirOwnAppliedValues()
+    {
+        var keep = SettingsControls.Inactivity.Single(c => c.Action == SettingsAction.ToggleKeepVisibleAtDefaultPosition);
+        var remember = SettingsControls.Inactivity.Single(c => c.Action == SettingsAction.ToggleRememberPosition);
+        var settings = new BoardSettings { Inactivity = new() { KeepVisibleAtDefaultPosition = true }, RememberPosition = false };
+        Assert.Equal((true, "On"), SettingsControls.InactivityState(keep, settings));
+        Assert.Equal((false, "Off"), SettingsControls.InactivityState(remember, settings));
+
+        settings = SettingsControls.Apply(keep.Action, settings);
+        settings = SettingsControls.Apply(remember.Action, settings);
+        Assert.Equal((false, "Off"), SettingsControls.InactivityState(keep, settings));
+        Assert.Equal((true, "On"), SettingsControls.InactivityState(remember, settings));
+    }
+
     [Fact]
     public void InactivitySettingsUseSharedHitTargetsAndSwitchPagesWithoutOldCaptures()
     {

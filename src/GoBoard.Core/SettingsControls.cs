@@ -102,6 +102,27 @@ internal static class SettingsControls
         new(SettingsAction.ToggleKeepVisibleAtDefaultPosition, "", InactivitySettingsLayout.KeepVisibleBounds),
         new(SettingsAction.ToggleRememberPosition, "", InactivitySettingsLayout.RememberPositionBounds)
     ];
+    private static InactivityMode? ModeFor(SettingsAction action) => action switch
+    {
+        SettingsAction.IdleOff => InactivityMode.Off,
+        SettingsAction.IdleHide => InactivityMode.Hide,
+        SettingsAction.IdleMinimize => InactivityMode.Minimize,
+        SettingsAction.IdleTransparent => InactivityMode.Transparent,
+        _ => null
+    };
+
+    public static (bool Selected, string Label) InactivityState(SettingsControl control, BoardSettings settings)
+    {
+        static (bool, string) Toggle(bool value) => (value, value ? "On" : "Off");
+
+        return control.Action switch
+        {
+            SettingsAction.ToggleKeepVisibleAtDefaultPosition => Toggle(settings.Inactivity.KeepVisibleAtDefaultPosition),
+            SettingsAction.ToggleRememberPosition => Toggle(settings.RememberPosition),
+            _ => (ModeFor(control.Action) == settings.Inactivity.Mode, control.Label)
+        };
+    }
+
     public static string InactivityValue(int index, InactivitySettings s) => index switch
     {
         0 => $"{s.DelayMs / 1000.0:0.##} s", 1 => s.RevealMs == 0 ? "Instant" : $"{s.RevealMs} ms",
@@ -260,10 +281,7 @@ internal static class SettingsControls
         SettingsAction.ToggleSound or SettingsAction.Quieter or SettingsAction.Louder;
     public static BoardSettings Apply(SettingsAction action, BoardSettings s, int slot = 0, WindowsLayout layout = null) => (action switch
     {
-        SettingsAction.IdleOff => s with { Inactivity = s.Inactivity with { Mode = InactivityMode.Off } },
-        SettingsAction.IdleHide => s with { Inactivity = s.Inactivity with { Mode = InactivityMode.Hide } },
-        SettingsAction.IdleMinimize => s with { Inactivity = s.Inactivity with { Mode = InactivityMode.Minimize } },
-        SettingsAction.IdleTransparent => s with { Inactivity = s.Inactivity with { Mode = InactivityMode.Transparent } },
+        _ when ModeFor(action) is { } mode => s with { Inactivity = s.Inactivity with { Mode = mode } },
         SettingsAction.IdleSooner => s with { Inactivity = s.Inactivity with { DelayMs = s.Inactivity.DelayMs - 250 } },
         SettingsAction.IdleLater => s with { Inactivity = s.Inactivity with { DelayMs = s.Inactivity.DelayMs + 250 } },
         SettingsAction.RevealSooner => s with { Inactivity = s.Inactivity with { RevealMs = s.Inactivity.RevealMs - 50 } },
