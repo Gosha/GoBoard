@@ -30,7 +30,7 @@ internal sealed class ShortcutOverlays : IDisposable
     // Null until the palette is moved or restored, so the default keeps following the grid size.
     public VrKeyboardPosition SavedPosition { get; private set; }
     private float scale = 1;
-    private readonly Dictionary<ulong, (uint Device, ETrackingUniverseOrigin Origin, Matrix4x4 Pose)> transforms = new();
+    private readonly ChildOverlayPlacement placement;
     private readonly Dictionary<ulong, float> widths = new();
     public uint? GrabOwner => grab?.ActiveGrab != null ? grab.Controller : null;
     public bool Engaged => visible && (toggle.Hovered || toggle.CapturedDevice.HasValue ||
@@ -47,6 +47,7 @@ internal sealed class ShortcutOverlays : IDisposable
     public ShortcutOverlays(CVRSystem system, CVROverlay overlay, OverlayGraphics graphics, ulong main, WindowsKeyboard output)
     {
         this.system = system; this.overlay = overlay; this.graphics = graphics; this.main = main;
+        placement = new(main, overlay);
         left = SourcePath("/user/hand/left"); right = SourcePath("/user/hand/right");
         try
         {
@@ -111,7 +112,7 @@ internal sealed class ShortcutOverlays : IDisposable
         var buttonOffset = Matrix4x4.CreateTranslation(-(mainWidth + buttonSize) / 2 - .012f * scale,
             (mainHeight - buttonSize) / 2, .002f * scale);
         SetWidth(button, buttonSize);
-        Relative(button, main, buttonOffset);
+        placement.Place(button, main, buttonOffset, scale);
         SetWidth(panel, PanelWidth);
         if (!placed)
         {
@@ -152,17 +153,14 @@ internal sealed class ShortcutOverlays : IDisposable
         var messageOffset = MessageOffset(keyboard.State, scale);
         if (grab.ActiveGrab is { } capture)
         {
-            var pose = OpenVrPose.ToOpenVr(messageOffset * capture.ControllerOffset);
-            Check(overlay.SetOverlayTransformTrackedDeviceRelative(panel, grab.Controller, ref pose), "Attach shortcut palette");
-            pose = OpenVrPose.ToOpenVr(GripOffset * messageOffset * capture.ControllerOffset);
-            Check(overlay.SetOverlayTransformTrackedDeviceRelative(grip, grab.Controller, ref pose), "Attach shortcut grip");
-            transforms.Remove(panel); transforms.Remove(grip);
+            placement.Attach(panel, grab.Controller, messageOffset * capture.ControllerOffset);
+            placement.Attach(grip, grab.Controller, GripOffset * messageOffset * capture.ControllerOffset);
             wasGrabbed = true;
         }
         else
         {
-            Relative(panel, main, messageOffset * panelOffset);
-            Relative(grip, panel, GripOffset);
+            placement.Place(panel, main, messageOffset * panelOffset, scale);
+            placement.Place(grip, panel, GripOffset, scale);
             if (wasGrabbed) { toggle.Reset(Now); wasGrabbed = false; }
         }
         if (drawnToggle != toggle.Revision && show)
@@ -203,25 +201,6 @@ internal sealed class ShortcutOverlays : IDisposable
             toggle.Process(pointer.Value, pointer.Value, e.data.mouse.x, e.data.mouse.y, now - e.eventAgeSeconds, now, down, up,
                 type == EVREventType.VREvent_FocusLeave);
         }
-    }
-    private void Relative(ulong child, ulong parent, Matrix4x4 offset)
-    {
-        var type = VROverlayTransformType.VROverlayTransform_Absolute;
-        Check(overlay.GetOverlayTransformType(parent, ref type), "Read shortcut parent transform");
-        var raw = new HmdMatrix34_t();
-        var origin = ETrackingUniverseOrigin.TrackingUniverseStanding;
-        var device = OpenVR.k_unTrackedDeviceIndexInvalid;
-        if (type == VROverlayTransformType.VROverlayTransform_TrackedDeviceRelative)
-            Check(overlay.GetOverlayTransformTrackedDeviceRelative(parent, ref device, ref raw), "Read shortcut parent controller");
-        else Check(overlay.GetOverlayTransformAbsolute(parent, ref origin, ref raw), "Read shortcut parent pose");
-        if (!OpenVrPose.TryRigid(raw, out var parentPose)) throw new InvalidOperationException("Invalid shortcut parent pose.");
-        if (parent == main) parentPose = OverlayGeometry.PanelFromTexture(scale) * parentPose;
-        var transform = (device, origin, offset * parentPose);
-        if (transforms.TryGetValue(child, out var previous) && previous == transform) return;
-        var pose = OpenVrPose.ToOpenVr(transform.Item3);
-        Check(device == OpenVR.k_unTrackedDeviceIndexInvalid ? overlay.SetOverlayTransformAbsolute(child, origin, ref pose) :
-            overlay.SetOverlayTransformTrackedDeviceRelative(child, device, ref pose), "Place floating shortcut overlay");
-        transforms[child] = transform;
     }
     private void SetWidth(ulong handle, float width)
     {

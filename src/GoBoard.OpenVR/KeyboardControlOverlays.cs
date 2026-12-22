@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.Numerics;
 using System.Runtime.InteropServices;
 using GoBoard.Core;
 using GoBoard.Platform.Windows;
@@ -17,7 +16,6 @@ internal sealed class KeyboardControlOverlays : IDisposable
         public readonly FloatingButtonState Input = new();
         public readonly OverlayPointers Pointers = new();
         public (int Revision, bool Enabled, string Theme)? Drawn;
-        public (uint Device, ETrackingUniverseOrigin Origin, Matrix4x4 Pose)? Transform;
         public float Width;
         public bool Visible;
     }
@@ -25,6 +23,7 @@ internal sealed class KeyboardControlOverlays : IDisposable
     private readonly CVROverlay overlay;
     private readonly OverlayGraphics graphics;
     private readonly ulong main;
+    private readonly ChildOverlayPlacement placement;
     private readonly Action<KeyboardAction> activate;
     private readonly Button[] buttons = MainKeyboardControls.Actions.Select(a => new Button(a)).ToArray();
     private readonly TrackedDevicePose_t[] devices = new TrackedDevicePose_t[OpenVR.k_unMaxTrackedDeviceCount];
@@ -39,6 +38,7 @@ internal sealed class KeyboardControlOverlays : IDisposable
     public KeyboardControlOverlays(CVRSystem system, CVROverlay overlay, OverlayGraphics graphics, ulong main, Action<KeyboardAction> activate)
     {
         this.system = system; this.overlay = overlay; this.graphics = graphics; this.main = main; this.activate = activate;
+        placement = new(main, overlay);
         left = SourcePath("/user/hand/left"); right = SourcePath("/user/hand/right");
         try
         {
@@ -70,7 +70,7 @@ internal sealed class KeyboardControlOverlays : IDisposable
             {
                 var width = MainKeyboardControls.WidthInMeters(b.Action, scale);
                 if (b.Width != width) { Check(overlay.SetOverlayWidthInMeters(b.Handle, width), "Size control"); b.Width = width; }
-                Place(b, MainKeyboardControls.Offset(b.Action, scale));
+                placement.Place(b.Handle, main, MainKeyboardControls.Offset(b.Action, scale), scale);
                 Draw(b);
             }
             if (b.Visible != showButton)
@@ -133,24 +133,6 @@ internal sealed class KeyboardControlOverlays : IDisposable
         b.Drawn = signature;
     }
 
-    private void Place(Button b, Matrix4x4 offset)
-    {
-        var type = VROverlayTransformType.VROverlayTransform_Absolute;
-        Check(overlay.GetOverlayTransformType(main, ref type), "Read keyboard transform");
-        var raw = new HmdMatrix34_t();
-        var origin = ETrackingUniverseOrigin.TrackingUniverseStanding;
-        var device = OpenVR.k_unTrackedDeviceIndexInvalid;
-        if (type == VROverlayTransformType.VROverlayTransform_TrackedDeviceRelative)
-            Check(overlay.GetOverlayTransformTrackedDeviceRelative(main, ref device, ref raw), "Read keyboard controller");
-        else Check(overlay.GetOverlayTransformAbsolute(main, ref origin, ref raw), "Read keyboard pose");
-        if (!OpenVrPose.TryRigid(raw, out var parent)) throw new InvalidOperationException("Invalid keyboard pose.");
-        var transform = (device, origin, offset * OverlayGeometry.PanelFromTexture(scale) * parent);
-        if (b.Transform == transform) return;
-        var pose = OpenVrPose.ToOpenVr(transform.Item3);
-        Check(device == OpenVR.k_unTrackedDeviceIndexInvalid ? overlay.SetOverlayTransformAbsolute(b.Handle, origin, ref pose) :
-            overlay.SetOverlayTransformTrackedDeviceRelative(b.Handle, device, ref pose), "Place keyboard control");
-        b.Transform = transform;
-    }
     private static ulong SourcePath(string name) { ulong path = 0; return OpenVR.Input.GetInputSourceHandle(name, ref path) == EVRInputError.None ? path : 0; }
     private static void Check(EVROverlayError error, string operation) { if (error != EVROverlayError.None) throw new InvalidOperationException($"{operation}: {error}"); }
     public void Dispose()
